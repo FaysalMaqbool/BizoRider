@@ -3,49 +3,34 @@
 Current: Expo SDK 52, React Native 0.76.5, React 18.3, legacy architecture (`newArchEnabled: false`).
 Target: Expo SDK 54, React Native 0.81, React 19.1.
 
-Do this on a git branch. The folder is not a git repo yet, so start with:
+## Phase 1: Cleanup — done
 
-```bash
-git init && git add -A && git commit -m "Baseline before cleanup and SDK 54 upgrade"
-```
+Done (git commits after `Baseline: Bizo Rider 1.0.1 before cleanup`):
+- Git repository initialised with a root `.gitignore`.
+- Deleted legacy code nothing imported: `server/`, `routes/`, `values/`, top-level `sizeHelper/`, `Gemfile`.
+- Moved the 19 MB emulator bug report out of the project (to `~/Downloads`).
+- Deleted 16 unused images and 20 unused font files (kept NotoSans Bold/Regular/SBold, ProximaNova Regular/Semibold).
+- Removed unused packages: `lodash`, `@types/lodash`, `prop-types`, `react-native-app-intro-slider`,
+  `react-native-indicators`, `@expo/vector-icons`, `react-native-svg-transformer` (plus its Metro config and
+  the stale `src/types/modules.d.ts`).
+  `@react-native-community/netinfo` is **used** by `SplashScreen.tsx` and was kept.
+- Kept npm only: deleted `yarn.lock`.
+- Rewrote `README.md` and `.env.example` (`APP_ENV`, `EAS_PROJECT_ID`; the Google Maps key was unused).
 
-## Phase 1: Cleanup (low risk, do first)
-
-### Delete legacy code (nothing in `src/` imports it)
-- `server/` (old API constants pointing at `managerapi.app.bizo.squarecod.com`)
-- `routes/`, `values/`, `sizeHelper/` (top level; `src/utils/sizeHelper.ts` is the one in use)
-- `Gemfile` (React Native CLI template leftover; not used by Expo)
-- `bugreport-sdk_gphone64_arm64-...zip` (19 MB emulator bug report)
-
-### Delete unused images in `assets/` (not referenced anywhere)
-`Finexcloud-logo.png`, `ad1.png`, `ad3.png`, `appicon.png`, `banodami.png`, `bill.png`,
-`dashboard.png`, `gift.jpg`, `login-btn-bg.png`, `login-top-bg.png`, `main-logo.png`,
-`not_found.jpg`, `nulgraph.jpg`, `terms.png`, `white-logo.png`, `white-logo.svg`.
-
-Also unused fonts in `assets/fonts/`: everything except NotoSans-Bold/Regular/SBold and
-ProximaNova-Regular/Semibold. Feather.ttf and Ionicons.ttf are no longer loaded (icons are SVG in
-`src/components/icons.tsx`).
-
-### Remove unused dependencies
-```bash
-npm uninstall lodash @types/lodash prop-types react-native-app-intro-slider react-native-indicators @react-native-community/netinfo @expo/vector-icons
-```
-If no `.svg` file is imported (none is today), also remove `react-native-svg-transformer`,
-the transformer block in `metro.config.js` and the `*.svg` declaration in `src/types/modules.d.ts`.
-
-### Pick one package manager
-Both `package-lock.json` and `yarn.lock` exist. Keep one (npm is used by the scripts) and delete the other.
-
-### Fix stale docs/config
-- Replace `README.md` (React Native template) with real setup/build notes.
-- `.env.example` mentions a Google Maps key for `com.squarecod.foodorider`; the app uses MapLibre. Remove or update it.
-- `eas.json` / `app.config.ts`: set a real `EAS_PROJECT_ID` (current fallback is a placeholder).
+Still open (needs your input or a design decision):
+- Set a real `EAS_PROJECT_ID` (run `eas init`); the fallback in `app.config.ts` is a placeholder.
 - Android release builds are signed with `debug.keystore`. Use EAS credentials or a real upload keystore.
-
-### Code-level
 - Earnings are a placeholder (5% of order value; TODO in `src/utils/earnings.ts`). Needs a real API.
-- Two HTTP layers: RTK Query (`features/api/apiSlice.ts`) and an axios client (`services/apiClient.ts`). Converge on RTK Query with an axios base query, or drop axios for `fetch`.
-- Run `npx expo-doctor` and `npm run lint` and fix what they report.
+- Two HTTP layers: RTK Query (`features/api/apiSlice.ts`) and an axios client (`services/apiClient.ts`).
+  Converge on one.
+- `npm run lint` does nothing useful: there is no ESLint config. Add `eslint-config-expo` (`npx expo lint`) and fix findings.
+- `expo-doctor` findings (Nov 2026):
+  - `android/` and `ios/` are committed **and** `app.config.ts` holds native settings, so EAS Build ignores
+    the config's icon/splash/plugins/ios/android fields. Choose one: git-ignore `android/` + `ios/` and let
+    `expo prebuild` generate them (all custom native changes are already mirrored in `app.config.ts`), or keep
+    the folders and edit native files directly.
+  - `react-native-animatable` (splash screen only) is unmaintained; replace with `Animated` / Reanimated during the SDK 54 upgrade.
+  - `react-native` 0.76.5 vs expected 0.76.9 (superseded by the SDK 54 upgrade).
 
 ## Phase 2: Upgrade to Expo SDK 54
 
