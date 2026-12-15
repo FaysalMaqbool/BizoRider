@@ -2,11 +2,13 @@ import React from 'react';
 import {View, Text, StyleSheet, ScrollView, ActivityIndicator} from 'react-native';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import {Feather} from '@/components/icons';
+import JobOrderCard from '@/components/JobOrderCard';
 import JobStatRow from '@/components/JobStatRow';
 import RouteMap from '@/components/RouteMap';
 import ScreenHeader from '@/components/ScreenHeader';
 import {Button, EmptyState} from '@/components/ui';
 import {
+  useGetAllRiderJobsQuery,
   useGetRiderJobSequenceQuery,
   useGetRiderJobsQuery,
   useGetRiderTrackingQuery,
@@ -15,11 +17,14 @@ import {selectJobToStart} from '@/features/job/jobSlice';
 import {distanceTrackingEnabled} from '@/features/rider/riderSlice';
 import {useAppDispatch, useAppSelector} from '@/store/hooks';
 import type {RiderStackParamList} from '@/types/navigation';
+import {riderJobOrderToListItem} from '@/utils/riderApi';
+import type {RiderJobOrder} from '@/utils/riderApi';
 import i18n from '@/i18n';
 import {brand, fontSize, radii, semantic, typography} from '@/theme';
 import {formatDurationLabel} from '@/utils/formatDuration';
 import {formatDistanceKm} from '@/utils/openMaps';
 import {size} from '@/utils/sizeHelper';
+import {isCompletedStatus} from '@/utils/deliveryStatus';
 
 type Props = NativeStackScreenProps<RiderStackParamList, 'JobDetail'>;
 
@@ -31,6 +36,7 @@ const JobDetailScreen: React.FC<Props> = ({navigation, route}) => {
     distanceTrackingEnabled(s.rider.calculateDistance),
   );
   const activeJobId = useAppSelector(s => s.job.active?.serverJobId ?? '');
+  const hasActiveJob = useAppSelector(s => s.job.active != null);
   const serverId = route.params.jobId.startsWith('job-') ? '' : route.params.jobId;
   const canQuery = Boolean(token && riderId && serverId);
 
@@ -47,9 +53,23 @@ const JobDetailScreen: React.FC<Props> = ({navigation, route}) => {
     {skip: !canQuery},
   );
 
+  // SelectAllByRider carries DeliveredOrders; it is usually cached from the Jobs list.
+  const {data: listedJobs} = useGetAllRiderJobsQuery(
+    {token: token ?? '', riderCode: riderId, skip: 1, next: 100},
+    {skip: !canQuery},
+  );
+
   const serverJob =
     serverJobs?.find(item => item.riderJobId === serverId) ??
     (serverJobs?.length === 1 ? serverJobs[0] : undefined);
+  const listedJob = listedJobs?.find(item => item.riderJobId === serverId);
+  const orders: RiderJobOrder[] =
+    serverJob && serverJob.orders.length > 0 ? serverJob.orders : listedJob?.orders ?? [];
+  const openOrder = (order: RiderJobOrder) =>
+    navigation.navigate('OrderDetail', {
+      orderDetail: riderJobOrderToListItem(order),
+      hideStatusChange: true,
+    });
   const points = tracking ?? [];
   const durationMs = serverJob?.durationMs ?? 0;
   const billedMeters = serverJob ? serverJob.actualDistanceKm * 1000 : 0;
@@ -68,7 +88,7 @@ const JobDetailScreen: React.FC<Props> = ({navigation, route}) => {
       /return/i.test(serverJob?.remarks ?? ''),
   );
   const orderDone = (status: string, deliveredOn: string) =>
-    jobFinished || Boolean(deliveredOn.trim()) || /deliver|complete|closed/i.test(status);
+    jobFinished || Boolean(deliveredOn.trim()) || isCompletedStatus(status);
   const stops =
     sequence && sequence.length > 0
       ? sequence.map(item => ({
@@ -87,7 +107,7 @@ const JobDetailScreen: React.FC<Props> = ({navigation, route}) => {
         }));
   const autoCompleted = jobFinished && /shop|return/i.test(serverJob?.remarks ?? '');
   const canStart = Boolean(
-    serverJob && !activeJobId && !serverJob.startedOn.trim() && !jobFinished,
+    serverJob && !hasActiveJob && !serverJob.startedOn.trim() && !jobFinished,
   );
   const loading = !serverJob && (jobsFetching || trackingFetching);
 
@@ -165,6 +185,24 @@ const JobDetailScreen: React.FC<Props> = ({navigation, route}) => {
             <Feather name="home" size={size(14)} color={brand.success} />
             <Text style={styles.badgeText}>{i18n.t('autoFinished')}</Text>
           </View>
+        ) : null}
+
+        {orders.length > 0 ? (
+          <>
+            <Text style={styles.section}>
+              {i18n.t('jobOrders')} ({orders.length})
+            </Text>
+            <View style={styles.orders}>
+              {orders.map(order => (
+                <JobOrderCard
+                  key={order.orderCode}
+                  order={order}
+                  onPress={openOrder}
+                  preferDeliveredTime
+                />
+              ))}
+            </View>
+          </>
         ) : null}
 
         <Text style={styles.section}>{i18n.t('deliverySequence')}</Text>
@@ -245,6 +283,7 @@ const styles = StyleSheet.create({
     fontFamily: typography.bold,
     color: brand.text,
   },
+  orders: {gap: size(8)},
   timeline: {paddingVertical: size(4)},
   timeRow: {flexDirection: 'row', minHeight: size(52)},
   rail: {width: size(24), alignItems: 'center'},

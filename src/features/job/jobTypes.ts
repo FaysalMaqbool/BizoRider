@@ -38,8 +38,18 @@ export interface ActiveJob {
   rawMeters: number;
   billedMeters: number;
   sampleCount: number;
+  spikeStreak?: number;
+  spikeCandidate?: TripPoint;
+  /** Fixes rejected because the OS flagged them as fake GPS. */
+  mockedCount?: number;
   serverJobId: string | null;
   lastSyncedAt?: number;
+  /** Rider who started the job; another rider signing in on this phone drops it. */
+  riderCode?: string;
+  /** Billed metres when the previous stop was delivered (0 = leaving the shop). */
+  legStartMeters?: number;
+  /** Rider tapped "Finish job here" while returning (GPS could not confirm the shop). */
+  finishRequested?: boolean;
 }
 
 export interface CompletedJob {
@@ -67,4 +77,8 @@ export interface JobState {
   /** Job id from the RiderJobAssigned hub event, used to load its orders. */
   assignedJobId: string | null;
   assignmentNotice: {jobId: string} | null;
+  /** Orders the rider has checked and verified for an assigned job, before starting it. */
+  verifiedOrders: {jobId: string; codes: string[]} | null;
+  /** Delivery order the rider chose for an assigned job before starting it. */
+  plannedOrder: {jobId: string; codes: string[]} | null;
 }

@@ -1,24 +1,26 @@
 import React, {memo} from 'react';
 import {View, Text, StyleSheet} from 'react-native';
-import {brand, radii, typography, fontSize, statusColors} from '@/theme';
+import {radii, typography, fontSize, statusColors} from '@/theme';
 import {size} from '@/utils/sizeHelper';
 import i18n from '@/i18n';
+import {DeliveryStatus} from '@/utils/deliveryStatus';
+
+const LABEL_KEYS: Record<DeliveryStatus, string> = {
+  [DeliveryStatus.Pending]: 'pending',
+  [DeliveryStatus.InProgress]: 'inProgress',
+  [DeliveryStatus.Completed]: 'completed',
+  [DeliveryStatus.Cancelled]: 'cancellled',
+};
 
 interface BadgeProps {
-  status: number;
+  status: DeliveryStatus;
   label?: string;
   size?: 'sm' | 'md';
 }
 
 const Badge: React.FC<BadgeProps> = ({status, label, size: badgeSize = 'md'}) => {
-  const color = statusColors[status] ?? brand.textMuted;
-  const text =
-    label ??
-    (status === 0
-      ? i18n.t('pending')
-      : status === 1
-        ? i18n.t('completed')
-        : i18n.t('cancellled'));
+  const color = statusColors[status];
+  const text = label ?? i18n.t(LABEL_KEYS[status]);
 
   return (
     <View

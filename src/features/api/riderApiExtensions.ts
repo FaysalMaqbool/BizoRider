@@ -15,12 +15,18 @@ export async function registerPushToken(
   riderCode: string,
   authToken: string,
 ): Promise<void> {
-  await apiClient.post(
+  await postPushToken(pushToken, riderCode, authToken);
+}
+
+function postPushToken(pushToken: string, riderCode: string, authToken: string) {
+  return apiClient.post(
     RIDER_API_EXTENSIONS.registerPushToken,
     {
       riderCode,
       pushToken,
       platform: Platform.OS,
+      // Native token: FCM on Android, APNs on iOS. Send with Firebase Admin, not Expo.
+      provider: Platform.OS === 'android' ? 'fcm' : 'apns',
     },
     {
       headers: {

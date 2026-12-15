@@ -1,5 +1,5 @@
 import {configureStore} from '@reduxjs/toolkit';
-import authReducer, {setCredentials, logout} from '@/features/auth/authSlice';
+import authReducer, {setCredentials, setHasSeenIntro, logout} from '@/features/auth/authSlice';
 import deliveryReducer, {
   startDelivery,
   setDeliveryStep,
@@ -22,7 +22,7 @@ const mockOrder: OrderListItem = {
   InvoiceDate: '2026-07-31',
   BuyerName: 'Test Buyer',
   NetAmount: 1000,
-  DeliveryStatus: 0,
+  DeliveryStatus: 1,
   BillType: 1,
   FiscalSpanID: 'FS1',
 };
@@ -56,6 +56,14 @@ describe('authSlice', () => {
     const state = store.getState().auth;
     expect(state.token).toBeNull();
     expect(state.user).toBeNull();
+  });
+
+  it('does not show the intro again after logout', () => {
+    const store = createTestStore();
+    store.dispatch(setHasSeenIntro(true));
+    store.dispatch(setCredentials({user: mockUser}));
+    store.dispatch(logout());
+    expect(store.getState().auth.hasSeenIntro).toBe(true);
   });
 });
 

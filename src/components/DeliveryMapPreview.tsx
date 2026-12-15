@@ -10,8 +10,6 @@ import {size} from '@/utils/sizeHelper';
 
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 
-const DEFAULT_CENTER: [number, number] = [46.6753, 24.7136];
-
 interface DeliveryMapPreviewProps {
   address: string;
   latitude?: number;
@@ -21,11 +19,21 @@ interface DeliveryMapPreviewProps {
 
 const DeliveryMapPreview: React.FC<DeliveryMapPreviewProps> = ({
   address,
-  latitude = DEFAULT_CENTER[1],
-  longitude = DEFAULT_CENTER[0],
+  latitude,
+  longitude,
   variant = 'preview',
 }) => {
   const isFull = variant === 'full';
+  // Orders carry an address but no coordinates. Without them there is nothing
+  // true to pin, so show no map rather than a placeholder location.
+  if (
+    latitude == null ||
+    longitude == null ||
+    Math.abs(latitude) > 90 ||
+    Math.abs(longitude) > 180
+  ) {
+    return null;
+  }
   const coordinate: [number, number] = [longitude, latitude];
 
   if (NativeModules.MLRNModule == null) {

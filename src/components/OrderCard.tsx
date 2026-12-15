@@ -7,6 +7,7 @@ import type {OrderListItem} from '@/types/api';
 import {Badge} from '@/components/ui';
 import {brand, radii, typography, fontSize, semantic} from '@/theme';
 import {size} from '@/utils/sizeHelper';
+import {DeliveryStatus, isOpenStatus} from '@/utils/deliveryStatus';
 
 interface OrderCardProps {
   item: OrderListItem;
@@ -24,6 +25,10 @@ const formatAmount = (value: number) => {
   });
 };
 
+/** 2026-11-10T21:58:00 → 2026-11-10 21:58; other formats are shown as sent. */
+const formatDate = (value: string) =>
+  value.replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}).*$/, '$1 $2');
+
 const displayName = (item: OrderListItem) => {
   const name = item.BuyerName?.trim();
   if (name) return name;
@@ -37,9 +42,10 @@ const OrderCard: React.FC<OrderCardProps> = ({
   compact = false,
 }) => {
   const handlePress = useCallback(() => onPress(item), [item, onPress]);
-  const isCancelled = item.DeliveryStatus === 2;
-  const isPending = item.DeliveryStatus === 0;
-  const isDone = item.DeliveryStatus === 1;
+  const isCancelled = item.DeliveryStatus === DeliveryStatus.Cancelled;
+  const isOpen = isOpenStatus(item.DeliveryStatus);
+  const isInProgress = item.DeliveryStatus === DeliveryStatus.InProgress;
+  const isDone = item.DeliveryStatus === DeliveryStatus.Completed;
   const name = displayName(item);
   const hasBuyer = Boolean(item.BuyerName?.trim());
 
@@ -56,7 +62,7 @@ const OrderCard: React.FC<OrderCardProps> = ({
       <View
         style={[
           styles.accent,
-          isPending && styles.accentPending,
+          isOpen && styles.accentPending,
           isDone && styles.accentDone,
         ]}
       />
@@ -65,7 +71,7 @@ const OrderCard: React.FC<OrderCardProps> = ({
         <View
           style={[
             styles.iconWrap,
-            isPending && styles.iconPending,
+            isOpen && styles.iconPending,
             isDone && styles.iconDone,
           ]}>
           <Feather
@@ -88,7 +94,7 @@ const OrderCard: React.FC<OrderCardProps> = ({
             <View style={styles.meta}>
               <Text style={styles.invoice}>#{item.InvoiceNumber}</Text>
               {item.InvoiceDate ? (
-                <Text style={styles.dotMeta}> · {item.InvoiceDate}</Text>
+                <Text style={styles.dotMeta}> · {formatDate(item.InvoiceDate)}</Text>
               ) : null}
               {distanceLabel ? (
                 <Text style={styles.dotMeta}> · {distanceLabel}</Text>
@@ -98,13 +104,17 @@ const OrderCard: React.FC<OrderCardProps> = ({
           </View>
           {!compact ? (
             <View style={styles.actionRow}>
-              <Text style={[styles.action, isPending && styles.actionPending]}>
-                {isPending ? i18n.t('startDelivery') : i18n.t('detail')}
+              <Text style={[styles.action, isOpen && styles.actionPending]}>
+                {isInProgress
+                  ? i18n.t('continueDelivery')
+                  : isOpen
+                    ? i18n.t('startDelivery')
+                    : i18n.t('detail')}
               </Text>
               <Feather
                 name="chevron-right"
                 size={14}
-                color={isPending ? brand.orange : brand.textMuted}
+                color={isOpen ? brand.orange : brand.textMuted}
               />
             </View>
           ) : null}

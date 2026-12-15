@@ -5,6 +5,7 @@ import {
   StyleSheet,
   Image,
   ScrollView,
+  Alert,
 } from 'react-native';
 import {TouchableOpacity} from 'react-native-gesture-handler';
 import {useFocusEffect} from '@react-navigation/native';
@@ -77,7 +78,9 @@ const ProfileScreen: React.FC = () => {
     }
   };
 
-  const handleLogout = async () => {
+  const hasActiveJob = useAppSelector(s => s.job.active != null);
+
+  const doLogout = async () => {
     await stopTripLocationUpdates();
     await AsyncStorage.multiRemove(['MY_TOKEN', 'IS_ADMIN', 'MY_IMAGE']);
     dispatch(logout());
@@ -87,6 +90,17 @@ const ProfileScreen: React.FC = () => {
         routes: [{name: 'Auth', params: {screen: 'login'}}],
       }),
     );
+  };
+
+  const handleLogout = () => {
+    if (!hasActiveJob) {
+      void doLogout();
+      return;
+    }
+    Alert.alert(i18n.t('logoutWithJobTitle'), i18n.t('logoutWithJobBody'), [
+      {text: i18n.t('cancel'), style: 'cancel'},
+      {text: i18n.t('logout'), style: 'destructive', onPress: () => void doLogout()},
+    ]);
   };
 
   return (

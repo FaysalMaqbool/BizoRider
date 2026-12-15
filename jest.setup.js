@@ -19,3 +19,7 @@ jest.mock('expo-location', () => ({
   watchPositionAsync: jest.fn(async () => ({remove: jest.fn()})),
 }));
 
+
+jest.mock('@react-native-community/netinfo', () =>
+  require('@react-native-community/netinfo/jest/netinfo-mock.js'),
+);

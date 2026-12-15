@@ -1,4 +1,5 @@
-import {Alert, NativeModules} from 'react-native';
+import {Alert} from 'react-native';
+import {requireOptionalNativeModule} from 'expo';
 
 type ExpoClipboard = typeof import('expo-clipboard');
 
@@ -6,8 +7,8 @@ let clipboardModule: ExpoClipboard | null | undefined;
 let initAttempted = false;
 
 function hasClipboardNativeModule(): boolean {
-  const modules = NativeModules as Record<string, unknown>;
-  return Boolean(modules.ExpoClipboard);
+  // Expo modules are registered with the Expo runtime, not React Native's NativeModules.
+  return requireOptionalNativeModule('ExpoClipboard') != null;
 }
 
 function loadClipboardModule(): ExpoClipboard | null {
@@ -35,7 +36,7 @@ function loadClipboardModule(): ExpoClipboard | null {
 export async function copyToClipboard(text: string): Promise<boolean> {
   const Clipboard = loadClipboardModule();
   if (!Clipboard) {
-    Alert.alert('Copy unavailable', 'Rebuild the app to enable copy to clipboard.');
+    Alert.alert('Copy unavailable', 'Copy to clipboard is not available on this device.');
     return false;
   }
 

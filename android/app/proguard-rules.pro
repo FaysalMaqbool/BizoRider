@@ -12,9 +12,10 @@
 -keep class com.facebook.react.turbomodule.** { *; }
 
 # Add any project specific keep options here:
-# MapLibre native map SDK uses JNI/reflection
+
+# @generated begin expo-build-properties - expo prebuild (DO NOT MODIFY)
 -keep class org.maplibre.** { *; }
 -keep class com.facebook.hermes.unicode.** { *; }
 -keep class com.facebook.jni.** { *; }
-# Expo modules are created by reflection (headless task loader, task consumers persisted by class name)
--keep class expo.modules.** { *; }
+-keep class !expo.modules.devlauncher.**,!expo.modules.devmenu.**,expo.modules.** { *; }
+# @generated end expo-build-properties

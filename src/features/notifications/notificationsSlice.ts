@@ -1,5 +1,7 @@
 import {createSlice, PayloadAction, nanoid} from '@reduxjs/toolkit';
 import type {OrderListItem} from '@/types/api';
+import {logout} from '@/features/auth/authSlice';
+import {isOpenStatus} from '@/utils/deliveryStatus';
 
 export interface AppNotification {
   id: string;
@@ -71,6 +73,13 @@ const notificationsSlice = createSlice({
       state.items = [];
     },
   },
+  extraReducers: builder => {
+    // Forget the sent token so the next rider on this phone registers it again;
+    // otherwise the server keeps it linked to the rider who logged out.
+    builder.addCase(logout, state => {
+      state.registeredPushToken = null;
+    });
+  },
 });
 
 export const {
@@ -92,6 +101,6 @@ export function detectNewOrders(
 ): OrderListItem[] {
   const known = new Set(knownIds);
   return orders.filter(
-    o => o.DeliveryStatus === 0 && !known.has(o.InvoiceNumber),
+    o => isOpenStatus(o.DeliveryStatus) && !known.has(o.InvoiceNumber),
   );
 }

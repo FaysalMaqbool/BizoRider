@@ -1,18 +1,22 @@
-import {I18nManager} from 'react-native';
 import {I18n} from 'i18n-js';
 import * as Localization from 'expo-localization';
 import {en} from './translations/en';
-import {ar} from './translations/ar';
+import {ur} from './translations/ur';
 
-const i18n = new I18n({en, ar});
+export type AppLanguage = 'en' | 'ur';
+
+const i18n = new I18n({en, ur});
 
 i18n.enableFallback = true;
 i18n.defaultLocale = 'en';
 
-const deviceLocale = Localization.getLocales()[0]?.languageCode ?? 'en';
-i18n.locale = I18nManager.isRTL ? 'ar' : deviceLocale.startsWith('ar') ? 'ar' : 'en';
+/** The phone's language when the rider has not picked one in Settings. */
+export const deviceLanguage = (): AppLanguage =>
+  Localization.getLocales()[0]?.languageCode === 'ur' ? 'ur' : 'en';
 
-export const getCultureCode = (): string =>
-  i18n.locale === 'ar' ? 'ar-SA' : 'en-US';
+i18n.locale = deviceLanguage();
+
+/** Culture sent to the API. Server data (product names etc.) is in English. */
+export const getCultureCode = (): string => 'en-US';
 
 export default i18n;

@@ -50,6 +50,11 @@ const ICONS = {
     {type: 'path', d: 'M22 11.08V12a10 10 0 1 1-5.93-9.14'},
     {type: 'polyline', points: '22 4 12 14.01 9 11.01'},
   ],
+  circle: [{type: 'circle', cx: 12, cy: 12, r: 10}],
+  'check-square': [
+    {type: 'polyline', points: '9 11 12 14 22 4'},
+    {type: 'path', d: 'M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11'},
+  ],
   'dollar-sign': [
     {type: 'line', x1: 12, y1: 1, x2: 12, y2: 23},
     {type: 'path', d: 'M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6'},
@@ -58,6 +63,22 @@ const ICONS = {
   'chevron-left': [{type: 'polyline', points: '15 18 9 12 15 6'}],
   'chevron-down': [{type: 'polyline', points: '6 9 12 15 18 9'}],
   'chevron-up': [{type: 'polyline', points: '18 15 12 9 6 15'}],
+  'chevrons-up': [
+    {type: 'polyline', points: '17 11 12 6 7 11'},
+    {type: 'polyline', points: '17 18 12 13 7 18'},
+  ],
+  'chevrons-down': [
+    {type: 'polyline', points: '7 13 12 18 17 13'},
+    {type: 'polyline', points: '7 6 12 11 17 6'},
+  ],
+  list: [
+    {type: 'line', x1: 8, y1: 6, x2: 21, y2: 6},
+    {type: 'line', x1: 8, y1: 12, x2: 21, y2: 12},
+    {type: 'line', x1: 8, y1: 18, x2: 21, y2: 18},
+    {type: 'line', x1: 3, y1: 6, x2: 3.01, y2: 6},
+    {type: 'line', x1: 3, y1: 12, x2: 3.01, y2: 12},
+    {type: 'line', x1: 3, y1: 18, x2: 3.01, y2: 18},
+  ],
   'map-pin': [
     {type: 'path', d: 'M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z'},
     {type: 'circle', cx: 12, cy: 10, r: 3},
@@ -220,7 +241,6 @@ function SvgIcon({name, size = 24, color = '#1E293B', style}: IconProps) {
       importantForAccessibility="no">
       {parts.map((part, index) => {
         const common = {
-          key: index,
           stroke: color,
           strokeWidth: 2,
           strokeLinecap: 'round' as const,
@@ -228,16 +248,17 @@ function SvgIcon({name, size = 24, color = '#1E293B', style}: IconProps) {
         };
         switch (part.type) {
           case 'path':
-            return <Path {...common} d={part.d} />;
+            return <Path key={index} {...common} d={part.d} />;
           case 'polyline':
-            return <Polyline {...common} points={part.points} />;
+            return <Polyline key={index} {...common} points={part.points} />;
           case 'polygon':
-            return <Polygon {...common} points={part.points} />;
+            return <Polygon key={index} {...common} points={part.points} />;
           case 'circle':
-            return <Circle {...common} cx={part.cx} cy={part.cy} r={part.r} />;
+            return <Circle key={index} {...common} cx={part.cx} cy={part.cy} r={part.r} />;
           case 'line':
             return (
               <Line
+                key={index}
                 {...common}
                 x1={part.x1}
                 y1={part.y1}
@@ -248,6 +269,7 @@ function SvgIcon({name, size = 24, color = '#1E293B', style}: IconProps) {
           case 'rect':
             return (
               <Rect
+                key={index}
                 {...common}
                 x={part.x}
                 y={part.y}

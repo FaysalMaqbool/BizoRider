@@ -2,12 +2,12 @@ import React, {useState} from 'react';
 import {View, StyleSheet, Switch} from 'react-native';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
-import Constants from 'expo-constants';
+import * as Application from 'expo-application';
 import type {RiderStackParamList} from '@/types/navigation';
 import ScreenHeader from '@/components/ScreenHeader';
 import ListRow from '@/components/ListRow';
 import {useAppDispatch, useAppSelector} from '@/store/hooks';
-import {setCultureCode} from '@/features/auth/authSlice';
+import {setLanguage} from '@/features/auth/authSlice';
 import {
   distanceTrackingEnabled,
   setCalculateDistance,
@@ -17,28 +17,44 @@ import {
   startTripLocationUpdates,
   stopTripLocationUpdates,
 } from '@/features/trip/tripTracking';
-import i18n from '@/i18n';
+import {BottomSheet} from '@/components/ui';
+import i18n, {deviceLanguage, type AppLanguage} from '@/i18n';
 import {brand, semantic, radii} from '@/theme';
 import {size} from '@/utils/sizeHelper';
 
 type Nav = NativeStackNavigationProp<RiderStackParamList>;
 
+// Each language is shown in its own script so riders can find it either way.
+const LANGUAGE_OPTIONS = [
+  {id: 'en', label: 'English'},
+  {id: 'ur', label: 'اردو (Urdu)'},
+];
+
 const SettingsScreen: React.FC = () => {
   const navigation = useNavigation<Nav>();
   const dispatch = useAppDispatch();
   const domainUrl = useAppSelector(s => s.auth.domainUrl);
-  const cultureCode = useAppSelector(s => s.auth.cultureCode);
+  const language = useAppSelector(s => s.auth.language) ?? deviceLanguage();
   const calculateDistance = useAppSelector(s =>
     distanceTrackingEnabled(s.rider.calculateDistance),
   );
   const jobActive = useAppSelector(s => Boolean(s.job.active));
   const [savingDistance, setSavingDistance] = useState(false);
+  const [languageOpen, setLanguageOpen] = useState(false);
 
-  const toggleLanguage = () => {
-    const next = cultureCode.startsWith('ar') ? 'en-US' : 'ar-SA';
-    dispatch(setCultureCode(next));
-    i18n.locale = next.startsWith('ar') ? 'ar' : 'en';
+  const chooseLanguage = (next: string) => {
+    setLanguageOpen(false);
+    if (next !== 'en' && next !== 'ur') {
+      return;
+    }
+    i18n.locale = next;
+    dispatch(setLanguage(next as AppLanguage));
   };
+
+  // Read from the installed app, so it always matches the APK.
+  const version = Application.nativeApplicationVersion ?? '—';
+  const build = Application.nativeBuildVersion;
+  const appVersion = build ? `${version} (${build})` : version;
 
   const toggleDistance = async (next: boolean) => {
     if (savingDistance) {
@@ -93,9 +109,9 @@ const SettingsScreen: React.FC = () => {
           />
           <ListRow
             label={i18n.t('language')}
-            subtitle={cultureCode.startsWith('ar') ? 'العربية' : 'English'}
+            subtitle={language === 'ur' ? 'اردو' : 'English'}
             icon="globe"
-            onPress={toggleLanguage}
+            onPress={() => setLanguageOpen(true)}
           />
           <ListRow
             label={i18n.t('domain')}
@@ -107,7 +123,7 @@ const SettingsScreen: React.FC = () => {
           />
           <ListRow
             label={i18n.t('appVersion')}
-            subtitle={Constants.expoConfig?.version ?? '1.0.0'}
+            subtitle={appVersion}
             icon="info"
             iconColor={brand.text}
             iconBg={brand.surfaceMuted}
@@ -115,6 +131,14 @@ const SettingsScreen: React.FC = () => {
           />
         </View>
       </View>
+      <BottomSheet
+        visible={languageOpen}
+        title={i18n.t('language')}
+        options={LANGUAGE_OPTIONS}
+        selectedId={language}
+        onSelect={chooseLanguage}
+        onClose={() => setLanguageOpen(false)}
+      />
     </View>
   );
 };

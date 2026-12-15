@@ -1,4 +1,5 @@
 import {Platform} from 'react-native';
+import {DeliveryStatus} from '@/utils/deliveryStatus';
 
 export const brand = {
   navy: '#1E293B',
@@ -206,10 +207,9 @@ export const layout = {
   floatingTabBarHeight: 64,
 };
 
-export type DeliveryStatus = 0 | 1 | 2;
-
-export const statusColors: Record<number, string> = {
-  0: semantic.statusPending,
-  1: semantic.statusDone,
-  2: semantic.statusCancelled,
+export const statusColors: Record<DeliveryStatus, string> = {
+  [DeliveryStatus.Pending]: semantic.statusPending,
+  [DeliveryStatus.InProgress]: semantic.statusActive,
+  [DeliveryStatus.Completed]: semantic.statusDone,
+  [DeliveryStatus.Cancelled]: semantic.statusCancelled,
 };

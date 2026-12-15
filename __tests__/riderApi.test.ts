@@ -9,6 +9,7 @@ import {
   parseTrackingPoints,
   resolveRestaurantOrder,
   restaurantDetailToOrder,
+  riderJobOrderToListItem,
 } from '@/utils/riderApi';
 import type {OrderListItem} from '@/types/api';
 
@@ -17,7 +18,7 @@ const invoice: OrderListItem = {
   InvoiceDate: '2026-10-05',
   BuyerName: 'Ada',
   NetAmount: 10,
-  DeliveryStatus: 0,
+  DeliveryStatus: 1,
   BillType: 1,
   FiscalSpanID: '1',
 };
@@ -76,6 +77,94 @@ describe('rider job API parsing', () => {
     expect(points[0].latitude).toBe(24.8);
   });
 
+  it('treats the server placeholder coordinate as missing', () => {
+    const [job] = parseRiderJobs({
+      Data: [
+        {
+          RiderJobId: 'T261205-02',
+          StartLatitude: -1.7976931348623157e308,
+          StartLongitude: -1.7976931348623157e308,
+          EndLatitude: 31.46,
+          EndLongitude: 74.27,
+        },
+      ],
+    });
+    expect(job.startLatitude).toBeNull();
+    expect(job.startLongitude).toBeNull();
+    expect(job.endLatitude).toBe(31.46);
+    expect(job.endLongitude).toBe(74.27);
+  });
+
+  it('maps DeliveredOrders from SelectAllByRider', () => {
+    const [job] = parseRiderJobs({
+      IsSuccess: true,
+      Data: [
+        {
+          RiderJobId: 'T261114-03',
+          RiderCode: '2',
+          StartedOn: '0001-01-01T00:00:00',
+          DurationMinutes: -2147483648,
+          Remarks: 'Returned',
+          OrderCodes: null,
+          DeliveredOrders: [
+            {
+              RiderJobId: 'T261114-03',
+              OrderCode: 'FAO-0239',
+              OrderAmount: 1740,
+              IsPaid: false,
+              OrderStatus: 'delivered',
+              DeliveredOn: '2002-11-14T00:00:00',
+              CustomerName: 'Guest',
+              OrderDate: '20261114',
+              OrderTime: '19:50:03',
+            },
+          ],
+        },
+      ],
+    });
+    expect(job.durationMinutes).toBe(0);
+    expect(job.orderCodes).toEqual(['FAO-0239']);
+    expect(job.orders).toEqual([
+      {
+        orderCode: 'FAO-0239',
+        amount: 1740,
+        isPaid: false,
+        status: 'delivered',
+        deliveredOn: '',
+        customerName: 'Guest',
+        orderedAt: '2026-11-14T19:50:03',
+      },
+    ]);
+    expect(riderJobOrderToListItem(job.orders[0])).toMatchObject({
+      InvoiceNumber: 'FAO-0239',
+      NetAmount: 1740,
+      DeliveryStatus: 3,
+      orderSource: 'restaurant',
+      isPaid: false,
+    });
+  });
+
+  it('gives job orders the rider and store from the job', () => {
+    const [job] = parseRiderJobs({
+      Data: [
+        {
+          RiderJobId: 'T261207-08',
+          RiderName: 'Faisal Rider',
+          GoDownName: 'Main GT Road Kamoki',
+          DeliveredOrders: [
+            {OrderCode: '110000052', OrderAmount: 1631.2, IsPaid: true, PaymentTypeName: ''},
+          ],
+        },
+      ],
+    });
+    expect(riderJobOrderToListItem(job.orders[0])).toMatchObject({
+      riderName: 'Faisal Rider',
+      storeName: 'Main GT Road Kamoki',
+      paymentName: undefined,
+      isPaid: true,
+    });
+  });
+
   it('reads order sequence and dashboard counts', () => {
     expect(
       parseOrderSequence({
@@ -128,12 +217,28 @@ describe('rider job API parsing', () => {
       OrderTime: '2026-10-05T09:00:00',
     });
     expect(restaurant?.orderSource).toBe('restaurant');
-    expect(restaurant?.DeliveryStatus).toBe(1);
+    expect(restaurant?.DeliveryStatus).toBe(3);
     const duplicate = normalizeRestaurantOrder({OrderCode: 'INV-1', CustomerName: 'Other'});
     expect(mergeOrders([invoice], [restaurant!, duplicate!])).toEqual([
       invoice,
       restaurant,
     ]);
+  });
+
+  it('adds delivery charges and discount to a restaurant order net total', () => {
+    const detail = restaurantDetailToOrder(
+      {
+        Data: {
+          CustomerName: 'Guest',
+          DeliveryCharges: 50,
+          GlobalDiscountAmount: 20,
+          ResOrderDetailList: [{ProductName: 'Burger', Quantity: 2, Price: 500}],
+        },
+      },
+      invoice,
+    );
+    expect(detail?.aggregate.GrandAmount).toBe(1000);
+    expect(detail?.aggregate.NetAmount).toBe(1030);
   });
 
   it('reads customer fields and nested restaurant order lines', () => {

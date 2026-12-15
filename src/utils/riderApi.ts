@@ -1,5 +1,6 @@
 import type {OrderListItem} from '@/types/api';
 import type {TripPoint} from '@/utils/tripDistance';
+import {toDeliveryStatus} from '@/utils/deliveryStatus';
 
 type LooseRecord = Record<string, unknown>;
 
@@ -45,6 +46,15 @@ function numberOrNull(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+/**
+ * The server sends double.MinValue (-1.797e308) for a coordinate it does not
+ * have; anything outside the valid range is treated as missing.
+ */
+function coordinateOrNull(value: unknown, limit: 90 | 180): number | null {
+  const parsed = numberOrNull(value);
+  return parsed != null && Math.abs(parsed) <= limit ? parsed : null;
+}
+
 function text(value: unknown): string {
   return value == null ? '' : String(value).trim();
 }
@@ -73,6 +83,25 @@ export interface ServerRiderJob {
   terminalGuid: string;
   durationMinutes: number;
   estimatedDistanceKm: number | null;
+  /** Orders attached to the job (SelectAllByRider `DeliveredOrders`). */
+  orders: RiderJobOrder[];
+}
+
+export interface RiderJobOrder {
+  orderCode: string;
+  amount: number;
+  isPaid: boolean;
+  /** Server status, lower-cased: pending, delivered, failed, ... */
+  status: string;
+  /** ISO-ish delivered time; empty when not delivered or a placeholder date. */
+  deliveredOn: string;
+  customerName: string;
+  /** Order placed time as `YYYY-MM-DDTHH:mm:ss`, built from OrderDate + OrderTime. */
+  orderedAt: string;
+  /** From the order row, else the job: the order detail API leaves these out. */
+  paymentName?: string;
+  riderName?: string;
+  storeName?: string;
 }
 
 export interface ServerTrackingPoint extends TripPoint {
@@ -96,6 +125,14 @@ export interface OrderSequenceItem {
 export interface RiderDashboardCounts {
   pending: number;
   completed: number;
+}
+
+/** Home screen summary from Rider/GetDashboard. */
+export interface RiderDashboard {
+  pending: number | null;
+  completed: number | null;
+  todayEarning: number | null;
+  recent: OrderListItem[];
 }
 
 export function extractSavedJobId(response: unknown): string | null {
@@ -152,6 +189,108 @@ export function parseAssignedJob(
   return {jobId, orderCodes};
 }
 
+/** Placeholder dates such as 0001-01-01 or 2002-xx-xx mean "not set". */
+function booleanOrUndefined(value: unknown): boolean | undefined {
+  if (value === true || value === 'true' || value === 1) return true;
+  if (value === false || value === 'false' || value === 0) return false;
+  return undefined;
+}
+
+function realDate(value: unknown): string {
+  const raw = text(value);
+  const year = Number(raw.match(/^(\d{4})-/)?.[1] ?? raw.match(/\/(\d{4})/)?.[1]);
+  return raw && Number.isFinite(year) && year >= 2010 ? raw : '';
+}
+
+/**
+ * Rider job times come back in UTC without an offset (2026-12-05T17:30:56).
+ * Mark them as UTC so they are not read as device-local time, and drop
+ * placeholder dates (0001-01-01) so "not set" stays empty.
+ */
+function serverUtcTime(value: unknown): string {
+  const raw = realDate(value);
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(raw) ? `${raw}Z` : raw;
+}
+
+function orderedAt(dateValue: unknown, timeValue: unknown): string {
+  const date = text(dateValue);
+  const time = text(timeValue);
+  const compact = date.match(/^(\d{4})(\d{2})(\d{2})$/);
+  const day = compact ? `${compact[1]}-${compact[2]}-${compact[3]}` : date;
+  if (!day) {
+    return '';
+  }
+  return /^\d{1,2}:\d{2}/.test(time) ? `${day}T${time}` : day;
+}
+
+export function parseRiderJobOrders(
+  value: unknown,
+  job: {riderName?: string; storeName?: string} = {},
+): RiderJobOrder[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .map((raw): RiderJobOrder | null => {
+      const row = asRecord(raw);
+      const orderCode = text(row?.OrderCode ?? row?.orderCode);
+      if (!row || !orderCode) {
+        return null;
+      }
+      const paid = row.IsPaid ?? row.isPaid;
+      return {
+        orderCode,
+        amount: numberOrNull(row.OrderAmount ?? row.orderAmount) ?? 0,
+        isPaid: paid === true || paid === 'true' || paid === 1,
+        status: text(row.OrderStatus ?? row.orderStatus).toLowerCase(),
+        deliveredOn: realDate(row.DeliveredOn ?? row.deliveredOn),
+        customerName: text(row.CustomerName ?? row.customerName),
+        orderedAt: orderedAt(
+          row.OrderDate ?? row.orderDate,
+          row.OrderTime ?? row.orderTime,
+        ),
+        paymentName:
+          text(row.PaymentTypeName ?? row.PaymentName ?? row.PaymentMode) || undefined,
+        riderName: text(row.RiderName) || job.riderName || undefined,
+        storeName: text(row.GoDownName ?? row.StoreName) || job.storeName || undefined,
+      };
+    })
+    .filter((order): order is RiderJobOrder => order != null);
+}
+
+/** Navigation params for the order detail screen from a job's order row. */
+export function riderJobOrderToListItem(order: RiderJobOrder): OrderListItem {
+  return {
+    InvoiceNumber: order.orderCode,
+    InvoiceDate: order.orderedAt,
+    BuyerName: order.customerName || order.orderCode,
+    NetAmount: order.amount,
+    DeliveryStatus: toDeliveryStatus(order.status),
+    BillType: 0,
+    FiscalSpanID: '0',
+    orderSource: 'restaurant',
+    isPaid: order.isPaid,
+    paymentName: order.paymentName,
+    riderName: order.riderName,
+    storeName: order.storeName,
+  };
+}
+
+/**
+ * True when the server already has the job as finished: it has a completion or
+ * return time, or its remarks say so. Remarks alone are not enough, since some
+ * servers leave them at "Dispatched" after completion.
+ */
+export function isServerJobFinished(
+  job: Pick<ServerRiderJob, 'completedOn' | 'returnedAt' | 'remarks'>,
+): boolean {
+  return Boolean(
+    job.completedOn.trim() ||
+      job.returnedAt.trim() ||
+      /returned|completed|delivered|cancel/i.test(job.remarks),
+  );
+}
+
 export function parseRiderJobs(response: unknown): ServerRiderJob[] {
   const rows = listFromPayload(payloadOf(response));
   const single = asRecord(payloadOf(response));
@@ -174,19 +313,29 @@ export function parseRiderJobs(response: unknown): ServerRiderJob[] {
       }
       const minutesRaw = numberOrNull(row.DurationMinutes ?? row.durationMinutes);
       const minutes = minutesRaw != null && minutesRaw >= 0 ? minutesRaw : 0;
-      const codes = text(row.OrderCodes ?? row.orderCodes)
+      const orders = parseRiderJobOrders(
+        row.DeliveredOrders ?? row.deliveredOrders ?? row.Orders ?? row.orders,
+        {
+          riderName: text(row.RiderName ?? row.riderName) || undefined,
+          storeName:
+            text(row.GoDownName ?? row.goDownName ?? row.StoreName ?? row.storeName) ||
+            undefined,
+        },
+      );
+      const listed = text(row.OrderCodes ?? row.orderCodes)
         .split(/[,|]/)
         .map(code => code.trim())
         .filter(Boolean);
+      const codes = listed.length > 0 ? listed : orders.map(order => order.orderCode);
       return {
         riderJobId,
         riderCode: text(row.RiderCode ?? row.riderCode ?? row.RiderId ?? row.riderId),
-        startedOn: text(row.StartedOn ?? row.startedOn),
-        completedOn: text(row.CompletedOn ?? row.completedOn),
-        startLatitude: numberOrNull(row.StartLatitude ?? row.startLatitude),
-        startLongitude: numberOrNull(row.StartLongitude ?? row.startLongitude),
-        endLatitude: numberOrNull(row.EndLatitude ?? row.endLatitude),
-        endLongitude: numberOrNull(row.EndLongitude ?? row.endLongitude),
+        startedOn: serverUtcTime(row.StartedOn ?? row.startedOn),
+        completedOn: serverUtcTime(row.CompletedOn ?? row.completedOn),
+        startLatitude: coordinateOrNull(row.StartLatitude ?? row.startLatitude, 90),
+        startLongitude: coordinateOrNull(row.StartLongitude ?? row.startLongitude, 180),
+        endLatitude: coordinateOrNull(row.EndLatitude ?? row.endLatitude, 90),
+        endLongitude: coordinateOrNull(row.EndLongitude ?? row.endLongitude, 180),
         actualDistanceKm: numberOrNull(row.ActualDistance ?? row.actualDistance) ?? 0,
         durationMs: minutes * 60_000,
         mileageRate: numberOrNull(row.MileageRate ?? row.mileageRate),
@@ -194,16 +343,32 @@ export function parseRiderJobs(response: unknown): ServerRiderJob[] {
         orderCodes: codes,
         remarks: text(row.Remarks ?? row.remarks),
         notes: text(row.Notes ?? row.notes),
-        createdOn: text(row.CreatedOn ?? row.createdOn),
-        recordTimeStamp: text(row.RecordTimeStamp ?? row.recordTimeStamp),
-        returnedAt: text(row.ReturnedAt ?? row.returnedAt),
+        createdOn: serverUtcTime(row.CreatedOn ?? row.createdOn),
+        recordTimeStamp: serverUtcTime(row.RecordTimeStamp ?? row.recordTimeStamp),
+        returnedAt: serverUtcTime(row.ReturnedAt ?? row.returnedAt),
         zoneId: text(row.ZoneId ?? row.zoneId),
         terminalGuid: text(row.TerminalGuid ?? row.terminalGuid),
         durationMinutes: minutes,
         estimatedDistanceKm: numberOrNull(row.EstimatedDistance ?? row.estimatedDistance),
+        orders,
       };
     })
     .filter((job): job is ServerRiderJob => job != null);
+}
+
+/**
+ * Total number of jobs on the server for SelectAllByRider. The API puts it on
+ * every row (`Total`); the root `Total` is currently always 0.
+ */
+export function parseRiderJobsTotal(response: unknown): number | null {
+  const first = asRecord(listFromPayload(payloadOf(response))[0]);
+  const fromRow = numberOrNull(first?.Total ?? first?.total);
+  if (fromRow != null && fromRow > 0) {
+    return fromRow;
+  }
+  const root = asRecord(response);
+  const fromRoot = numberOrNull(root?.Total ?? root?.total);
+  return fromRoot != null && fromRoot > 0 ? fromRoot : null;
 }
 
 export function parseTrackingPoints(response: unknown): ServerTrackingPoint[] {
@@ -213,8 +378,8 @@ export function parseTrackingPoints(response: unknown): ServerTrackingPoint[] {
       if (!row) {
         return null;
       }
-      const latitude = numberOrNull(row.Latitude ?? row.latitude);
-      const longitude = numberOrNull(row.Longitude ?? row.longitude);
+      const latitude = coordinateOrNull(row.Latitude ?? row.latitude, 90);
+      const longitude = coordinateOrNull(row.Longitude ?? row.longitude, 180);
       if (latitude == null || longitude == null) {
         return null;
       }
@@ -341,6 +506,40 @@ export function parseRiderDashboard(response: unknown): RiderDashboardCounts | n
   };
 }
 
+/** Rider/GetDashboard. Null when the server sent no dashboard data. */
+export function parseRiderHomeDashboard(response: unknown): RiderDashboard | null {
+  const root = asRecord(response);
+  const data = asRecord(root?.Data);
+  if (!data || root?.IsSuccess === false) {
+    return null;
+  }
+  const rows = Array.isArray(data.RecentActivity) ? data.RecentActivity : [];
+  return {
+    pending: numberOrNull(data.PendingOrders),
+    completed: numberOrNull(data.CompletedOrders),
+    todayEarning: numberOrNull(data.TodayEarning),
+    recent: rows
+      .map((raw): OrderListItem | null => {
+        const row = asRecord(raw);
+        const orderCode = text(row?.OrderCode);
+        if (!row || !orderCode) {
+          return null;
+        }
+        return {
+          InvoiceNumber: orderCode,
+          InvoiceDate: realDate(row.OrderedOn) || orderedAt(row.OrderDate, row.OrderTime),
+          BuyerName: text(row.CustomerName),
+          NetAmount: numberOrNull(row.NetAmount) ?? 0,
+          DeliveryStatus: toDeliveryStatus(row.DeliveryStatus),
+          BillType: 0,
+          FiscalSpanID: '0',
+          orderSource: 'restaurant',
+        };
+      })
+      .filter((item): item is OrderListItem => item != null),
+  };
+}
+
 export function normalizeRestaurantOrder(raw: unknown): OrderListItem | null {
   const data = asRecord(raw);
   if (!data) {
@@ -350,17 +549,16 @@ export function normalizeRestaurantOrder(raw: unknown): OrderListItem | null {
   if (!orderCode) {
     return null;
   }
-  const statusName = text(data.StatusName ?? data.statusName).toLowerCase();
-  const statusNumber = numberOrNull(data.Status ?? data.status) ?? 0;
-  const delivered =
-    statusNumber === 1 ||
-    /deliver|complete|closed/.test(statusName);
   return {
     InvoiceNumber: orderCode,
     InvoiceDate: text(data.OrderTime ?? data.orderTime ?? data.RecordTimeStamp),
     BuyerName: text(data.CustomerName ?? data.customerName) || 'Customer',
     NetAmount: Number(data.DeliveryCharges ?? data.deliveryCharges ?? 0),
-    DeliveryStatus: delivered ? 1 : 0,
+    DeliveryStatus: toDeliveryStatus(
+      data.DeliveryStatus ?? data.deliveryStatus,
+      data.StatusName ?? data.statusName,
+      data.Status ?? data.status,
+    ),
     BillType: numberOrNull(data.OrderType ?? data.orderType) ?? 0,
     FiscalSpanID: text(data.FiscalSpanID ?? data.fiscalSpanId),
     orderSource: 'restaurant',
@@ -513,7 +711,7 @@ function toProduct(row: LooseRecord) {
     ProductName: text(row.ProductName ?? row.productName),
     ProductBarCode: text(row.ProductBarCode ?? row.productBarCode) || undefined,
     QTY: numberOrNull(row.Quantity ?? row.QTY ?? row.quantity) ?? 0,
-    UOMName: text(row.UOMName ?? row.uomName),
+    UOMName: text(row.UOMName ?? row.uomName ?? row.UnitName ?? row.unitName),
     NetPrice: numberOrNull(row.Price ?? row.NetPrice ?? row.price) ?? 0,
   };
 }
@@ -553,6 +751,12 @@ export function restaurantDetailToOrder(
         });
   const products = productRows.map(toProduct).filter(item => item.ProductName);
   const net = products.reduce((sum, item) => sum + item.NetPrice * item.QTY, 0);
+  const deliveryCharges =
+    numberOrNull(header.DeliveryCharges ?? header.deliveryCharges) ?? 0;
+  const discount = numberOrNull(header.GlobalDiscountAmount) ?? 0;
+  const serverNet = numberOrNull(
+    header.NetAmount ?? header.netAmount ?? header.TotalAmount ?? header.totalAmount,
+  );
   return {
     GeneralbillDetails: {
       InvoiceDate: fallback.InvoiceDate,
@@ -560,6 +764,7 @@ export function restaurantDetailToOrder(
         header.PaymentName ?? header.paymentName ?? header.PaymentMode ?? header.paymentMode,
       ),
       RiderName: text(header.RiderName ?? header.riderName),
+      IsPaid: booleanOrUndefined(header.IsPaid ?? header.isPaid),
       StoreName: text(
         header.StoreName ?? header.storeName ?? header.AreaName ?? header.areaName,
       ),
@@ -579,11 +784,13 @@ export function restaurantDetailToOrder(
     products,
     aggregate: {
       GrandAmount: net || fallback.NetAmount,
-      AddCharges_9NetAmount:
-        numberOrNull(header.DeliveryCharges ?? header.deliveryCharges) ?? 0,
+      AddCharges_9NetAmount: deliveryCharges,
       GlobalTaxAmount: 0,
-      GlobalDiscountAmount: numberOrNull(header.GlobalDiscountAmount) ?? 0,
-      NetAmount: net || fallback.NetAmount,
+      GlobalDiscountAmount: discount,
+      // Products alone miss the delivery charge and discount; the list amount
+      // (fallback) already includes them.
+      NetAmount:
+        serverNet || (net ? net + deliveryCharges - discount : fallback.NetAmount),
     },
   };
 }

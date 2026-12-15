@@ -4,7 +4,11 @@ import {useOrderNotifications} from '@/hooks/useOrderNotifications';
 import {usePushTokenRegistration} from '@/hooks/usePushTokenRegistration';
 import NewOrderAlert from '@/components/NewOrderAlert';
 import {setupNotificationListeners} from '@/utils/notifications';
-import {navigateToOrderFromNotification} from '@/navigation/navigationRef';
+import {
+  handleJobPushReceived,
+  navigateToOrderFromNotification,
+  openJobFromPush,
+} from '@/navigation/navigationRef';
 
 /** Runs new-order detection once for all rider tabs (avoids duplicate effects). */
 const OrderNotificationsSync: React.FC = () => {
@@ -19,6 +23,13 @@ const OrderNotificationsSync: React.FC = () => {
       },
       onNotificationResponse: orderId => {
         void navigateToOrderFromNotification(orderId);
+      },
+      onJobPush: (jobId, tapped) => {
+        if (tapped) {
+          openJobFromPush(jobId);
+        } else {
+          handleJobPushReceived(jobId);
+        }
       },
     });
   }, [refetch]);

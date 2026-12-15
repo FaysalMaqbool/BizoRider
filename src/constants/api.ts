@@ -1,6 +1,10 @@
 import Constants from 'expo-constants';
 
-export const RIDER_API_BASE_URL = 'https://dispatch.riderapi.bizo.squarecod.com';
+export const LIVE_API_URL = 'https://dispatch.riderapi.v2.bizo.squarecod.com';
+export const DEV_API_URL = 'https://dev.managerapi.app.bizo.squarecod.com';
+
+/** Server used by the whole app. Switch to DEV_API_URL for testing against dev. */
+export const RIDER_API_BASE_URL: string = LIVE_API_URL;
 
 /** Restaurant tenant domain suffix (e.g. demo.bizo.squarecod.com) */
 export const TENANT_DOMAIN_SUFFIX =
@@ -46,6 +50,7 @@ export const GET_RIDER_ORDER_STATUS = `${API_BASE_URL}/RiderDelivery/UpdateRider
 export const GET_RIDER_RES_ORDER_STATUS = `${API_BASE_URL}/RiderDelivery/UpdateResOrderRiderDeliveryStatus?orderCode=`;
 export const UPDATE_RES_ORDER_DISTANCE = `${API_BASE_URL}/RiderDelivery/UpdateResOrderCoverDistance?orderCode=`;
 export const GET_RES_RIDER_DASHBOARD = `${API_BASE_URL}/RiderDelivery/GetResRiderDashboard?riderCode=`;
+export const GET_RIDER_DASHBOARD = `${API_BASE_URL}/Rider/GetDashboard?riderCode=`;
 export const GET_RIDER_VEHICLE_RATE = `${API_BASE_URL}/RiderDelivery/GetRiderVehicleRate?riderCode=`;
 export const SUBMIT_DELIVERY_TRIP = `${API_BASE_URL}/RiderDelivery/SubmitDeliveryTrip`;
 export const START_RIDER_JOB = `${API_BASE_URL}/RiderJob/StartJob`;

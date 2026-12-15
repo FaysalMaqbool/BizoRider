@@ -11,7 +11,7 @@ const makeOrder = (overrides: Partial<OrderListItem>): OrderListItem => ({
   InvoiceDate: '2026-07-31',
   BuyerName: 'Buyer',
   NetAmount: 1000,
-  DeliveryStatus: 1,
+  DeliveryStatus: 3,
   BillType: 1,
   FiscalSpanID: 'FS1',
   ...overrides,
@@ -32,8 +32,8 @@ describe('earnings utils', () => {
   it('filters orders by today period', () => {
     const today = new Date().toISOString().slice(0, 10);
     const orders = [
-      makeOrder({InvoiceDate: today, DeliveryStatus: 1}),
-      makeOrder({InvoiceDate: '2020-01-01', DeliveryStatus: 1}),
+      makeOrder({InvoiceDate: today, DeliveryStatus: 3}),
+      makeOrder({InvoiceDate: '2020-01-01', DeliveryStatus: 3}),
     ];
     const filtered = filterOrdersByPeriod(orders, 'today');
     expect(filtered).toHaveLength(1);

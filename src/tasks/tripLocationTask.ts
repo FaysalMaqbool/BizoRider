@@ -33,6 +33,7 @@ TaskManager.defineTask(TRIP_LOCATION_TASK, async ({data, error}) => {
       longitude: loc.coords.longitude,
       accuracy: loc.coords.accuracy,
       speed: loc.coords.speed,
+      mocked: loc.mocked ?? null,
       timestamp: loc.timestamp || Date.now(),
     };
     if (trackingJob) {

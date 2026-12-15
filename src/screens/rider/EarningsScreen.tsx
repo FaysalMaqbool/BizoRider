@@ -11,12 +11,13 @@ import PageHeader from '@/components/PageHeader';
 import OrderCard from '@/components/OrderCard';
 import HeroCard from '@/components/HeroCard';
 import {Card} from '@/components/ui';
-import {useRiderOrders} from '@/hooks/useRiderOrders';
+import {useGetAllRiderJobsQuery} from '@/features/api/apiSlice';
 import {useRiderStackNavigation} from '@/hooks/useRiderNavigation';
 import {useTabBarPadding} from '@/hooks/useTabBarInset';
 import {useAppSelector} from '@/store/hooks';
 import {distanceTrackingEnabled} from '@/features/rider/riderSlice';
 import {
+  deliveredJobOrders,
   filterOrdersByPeriod,
   computeEarningsSummary,
   formatCurrency,
@@ -39,7 +40,15 @@ const EarningsScreen: React.FC = () => {
   const {navigation, openOrder} = useRiderStackNavigation();
   const tabBarPadding = useTabBarPadding();
   const [period, setPeriod] = useState<EarningsPeriod>('today');
-  const {orders, user} = useRiderOrders();
+  const token = useAppSelector(s => s.auth.token);
+  const user = useAppSelector(s => s.auth.user);
+  const riderCode = user?.RiderCode ?? '';
+  // Same request as the Jobs tab, so it is usually already cached.
+  const {data: jobs} = useGetAllRiderJobsQuery(
+    {token: token ?? '', riderCode, skip: 1, next: 100},
+    {skip: !token || !riderCode, refetchOnMountOrArgChange: 60},
+  );
+  const orders = useMemo(() => deliveredJobOrders(jobs ?? []), [jobs]);
   const tripHistory = useAppSelector(s => s.trip.history);
   const trackDistance = useAppSelector(s =>
     distanceTrackingEnabled(s.rider.calculateDistance),

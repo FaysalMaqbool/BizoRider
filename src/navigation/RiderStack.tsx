@@ -1,4 +1,5 @@
-import React from 'react';
+import React, {useEffect, useRef} from 'react';
+import {CommonActions} from '@react-navigation/native';
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
 import type {RiderStackParamList} from '@/types/navigation';
 import RiderTabs from '@/navigation/RiderTabs';
@@ -12,13 +13,38 @@ import SettingsScreen from '@/screens/rider/SettingsScreen';
 import StartJobScreen from '@/screens/rider/StartJobScreen';
 import DeliveryTripSync from '@/components/DeliveryTripSync';
 import RiderJobHub from '@/components/RiderJobHub';
+import OutboxSync from '@/components/OutboxSync';
+import {navigationRef} from '@/navigation/navigationRef';
+import {useAppSelector} from '@/store/hooks';
 
 const Stack = createNativeStackNavigator<RiderStackParamList>();
 
+/** Send the rider to the login screen when the session ends (for example a 401). */
+const SessionGuard = () => {
+  const token = useAppSelector(state => state.auth.token);
+  const hadToken = useRef(Boolean(token));
+  useEffect(() => {
+    if (token) {
+      hadToken.current = true;
+      return;
+    }
+    if (!hadToken.current || !navigationRef.isReady()) {
+      return;
+    }
+    hadToken.current = false;
+    navigationRef.dispatch(
+      CommonActions.reset({index: 0, routes: [{name: 'Auth', params: {screen: 'login'}}]}),
+    );
+  }, [token]);
+  return null;
+};
+
 const RiderStack = () => (
   <>
+    <SessionGuard />
     <DeliveryTripSync />
     <RiderJobHub />
+    <OutboxSync />
     <Stack.Navigator
       screenOptions={{
         headerShown: false,

@@ -24,15 +24,22 @@ import {getApiErrorMessage} from '@/utils/apiResponse';
 import i18n from '@/i18n';
 import {brand, typography, fontSize, semantic} from '@/theme';
 import {size} from '@/utils/sizeHelper';
+import {DeliveryStatus} from '@/utils/deliveryStatus';
 
-type FilterId = '3' | '0' | '1';
+type FilterId = 'all' | 'pending' | 'inProgress' | 'completed';
+
+const FILTER_STATUS = {
+  pending: DeliveryStatus.Pending,
+  inProgress: DeliveryStatus.InProgress,
+  completed: DeliveryStatus.Completed,
+};
 type SortMode = 'default' | 'nearest';
 
 const OrdersScreen: React.FC = () => {
   const {navigation, openOrder} = useRiderStackNavigation();
   const tabBarPadding = useTabBarPadding();
   const [search, setSearch] = useState('');
-  const [filterId, setFilterId] = useState<FilterId>('3');
+  const [filterId, setFilterId] = useState<FilterId>('all');
   const [sortMode, setSortMode] = useState<SortMode>('default');
   const [dialogue, setDialogue] = useState(false);
 
@@ -65,9 +72,10 @@ const OrdersScreen: React.FC = () => {
 
   const filterOptions = useMemo(
     () => [
-      {id: '3' as const, label: i18n.t('all')},
-      {id: '0' as const, label: i18n.t('pending')},
-      {id: '1' as const, label: i18n.t('completed')},
+      {id: 'all' as const, label: i18n.t('all')},
+      {id: 'pending' as const, label: i18n.t('pending')},
+      {id: 'inProgress' as const, label: i18n.t('inProgress')},
+      {id: 'completed' as const, label: i18n.t('completed')},
     ],
     [],
   );
@@ -75,10 +83,8 @@ const OrdersScreen: React.FC = () => {
   const filteredOrders = useMemo(() => {
     let list = orders;
 
-    if (filterId === '0') {
-      list = list.filter(item => item.DeliveryStatus === 0);
-    } else if (filterId === '1') {
-      list = list.filter(item => item.DeliveryStatus === 1);
+    if (filterId !== 'all') {
+      list = list.filter(item => item.DeliveryStatus === FILTER_STATUS[filterId]);
     }
 
     if (search.trim()) {
