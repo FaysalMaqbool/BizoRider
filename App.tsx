@@ -1,6 +1,5 @@
 import 'react-native-gesture-handler';
 import React, {useCallback, useEffect, useState} from 'react';
-import {I18nManager} from 'react-native';
 import {StatusBar} from 'expo-status-bar';
 import {SafeAreaProvider} from 'react-native-safe-area-context';
 import {NavigationContainer} from '@react-navigation/native';
@@ -45,11 +44,10 @@ export default function App() {
     };
   }, []);
 
+  // Always English for the API, whatever the UI language or layout direction
+  // (an Urdu phone runs right-to-left, which used to switch this to ar-SA).
   const onBeforeLift = useCallback(() => {
     store.dispatch(setCultureCode(getCultureCode()));
-    if (I18nManager.isRTL) {
-      store.dispatch(setCultureCode('ar-SA'));
-    }
   }, []);
 
   if (!fontsReady) {

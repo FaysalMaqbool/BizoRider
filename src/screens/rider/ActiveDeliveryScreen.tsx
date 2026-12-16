@@ -18,11 +18,10 @@ import type {OrderDetail} from '@/types/api';
 import {
   useLazyGetOrderDetailQuery,
   useLazyGetResOrderDetailQuery,
-  useUpdateOrderStatusMutation,
-  useUpdateResOrderStatusMutation,
   useGetRiderVehicleRateQuery,
   useSubmitDeliveryTripMutation,
 } from '@/features/api/apiSlice';
+import {submitOrderUpdate} from '@/features/outbox/outboxSync';
 import {distanceTrackingEnabled} from '@/features/rider/riderSlice';
 import {useAppDispatch, useAppSelector} from '@/store/hooks';
 import {
@@ -47,10 +46,11 @@ import {
 import type {DeliveryStep} from '@/components/ui';
 import {formatDistanceKm, openDeliveryAddress} from '@/utils/openMaps';
 import {paymentRequiresCollection} from '@/utils/riderApi';
-import {applySanityCap, computeFuelAmount} from '@/utils/tripDistance';
+import {computeFuelAmount} from '@/utils/tripDistance';
 import i18n from '@/i18n';
 import {brand, typography, fontSize, semantic} from '@/theme';
 import {size} from '@/utils/sizeHelper';
+import {DeliveryStatus} from '@/utils/deliveryStatus';
 
 type Props = NativeStackScreenProps<RiderStackParamList, 'ActiveDelivery'>;
 
@@ -70,8 +70,7 @@ const ActiveDeliveryScreen: React.FC<Props> = ({navigation, route}) => {
   const riderCode = useAppSelector(state => state.auth.user?.RiderCode ?? '');
   const [fetchDetail, {isFetching}] = useLazyGetOrderDetailQuery();
   const [fetchResDetail, {isFetching: resFetching}] = useLazyGetResOrderDetailQuery();
-  const [updateStatus, {isLoading: updating}] = useUpdateOrderStatusMutation();
-  const [updateResStatus] = useUpdateResOrderStatusMutation();
+  const [updating, setUpdating] = useState(false);
   const riderJobId = useAppSelector(
     state => state.job.active?.serverJobId || state.job.assignedJobId,
   );
@@ -165,7 +164,9 @@ const ActiveDeliveryScreen: React.FC<Props> = ({navigation, route}) => {
   const handleComplete = useCallback(async (paidNow = false) => {
     if (!token) return;
 
+    setUpdating(true);
     try {
+      // Sent now, or queued and retried when the phone is back online.
       if (orderParams.orderSource === 'restaurant') {
         const billPaid =
           paidNow ||
@@ -173,40 +174,36 @@ const ActiveDeliveryScreen: React.FC<Props> = ({navigation, route}) => {
             order?.GeneralbillDetails?.PaymentTypeName,
             orderParams.isPaid,
           );
-        await updateResStatus({
-          token,
+        await submitOrderUpdate({
+          kind: 'resStatus',
           orderCode: orderParams.InvoiceNumber,
           fiscalSpanId: orderParams.FiscalSpanID,
-          status: 1,
+          status: DeliveryStatus.Completed,
           riderJobId,
           deliveredOn: new Date().toISOString(),
           isPaid: billPaid,
-        }).unwrap();
+        });
       } else {
-        await updateStatus({
-          token,
+        await submitOrderUpdate({
+          kind: 'invoiceStatus',
           invoiceNumber: orderParams.InvoiceNumber,
           fiscalSpanId: orderParams.FiscalSpanID,
-          status: '1',
+          status: DeliveryStatus.Completed,
           storeCode: order?.GeneralbillDetails?.StoreCode ?? '',
-        }).unwrap();
+        });
       }
     } catch {
-      // Still clear local active job so Home does not keep a stuck hero.
+      // Rejected by the server (the rider is notified). Still clear the local
+      // active delivery so Home does not keep a stuck hero.
+    } finally {
+      setUpdating(false);
     }
 
     if (active?.proofPhotoUri) {
       await uploadProofOfDelivery(orderParams.InvoiceNumber, active.proofPhotoUri);
     }
 
-    const origin = tripActive?.points[0];
-    const billedMeters = tripActive
-      ? applySanityCap(
-          tripActive.billedMeters,
-          origin,
-          tripActive.destination,
-        )
-      : 0;
+    const billedMeters = tripActive?.billedMeters ?? 0;
     const billedKm = billedMeters / 1000;
     const rate = vehicleRate?.ratePerKm ?? null;
     const fuelAmount = computeFuelAmount(billedKm, rate);
@@ -246,8 +243,6 @@ const ActiveDeliveryScreen: React.FC<Props> = ({navigation, route}) => {
     token,
     order,
     orderParams,
-    updateStatus,
-    updateResStatus,
     riderJobId,
     active?.proofPhotoUri,
     tripActive,

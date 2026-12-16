@@ -21,6 +21,7 @@ import {
   GET_RIDER_RES_ORDER_STATUS,
   UPDATE_RES_ORDER_DISTANCE,
   GET_RES_RIDER_DASHBOARD,
+  GET_RIDER_DASHBOARD,
   GET_RIDER_VEHICLE_RATE,
   SUBMIT_DELIVERY_TRIP,
   START_RIDER_JOB,
@@ -31,7 +32,7 @@ import {
   SAVE_RIDER_TRACKING,
   SELECT_RIDER_TRACKING,
 } from '@/constants/api';
-import {getErrorMessage} from '@/services/apiClient';
+import {getErrorMessage, reportUnauthorized} from '@/services/apiClient';
 import {
   extractOrdersList,
   isUnauthorizedResponse,
@@ -41,11 +42,14 @@ import {
   listFromPayload,
   normalizeRestaurantOrder,
   parseRiderDashboard,
+  parseRiderHomeDashboard,
   parseRiderJobs,
+  parseRiderJobsTotal,
   parseTrackingPoints,
   parseOrderSequence,
   payloadOf,
   restaurantDetailToOrder,
+  type RiderDashboard,
 } from '@/utils/riderApi';
 import axios from 'axios';
 import {
@@ -54,6 +58,8 @@ import {
   logApiResponse,
   safeRequestBody,
 } from '@/utils/apiDebug';
+import {DeliveryStatus} from '@/utils/deliveryStatus';
+import {noteServerDate, serverClockSkewMs, toServerClock} from '@/utils/serverClock';
 
 type BaseQueryArgs = {
   url: string;
@@ -72,6 +78,7 @@ const axiosBaseQuery =
       headers,
     });
 
+    const sentAt = Date.now();
     try {
       const result = await axios.request({
         url,
@@ -85,6 +92,7 @@ const axiosBaseQuery =
         timeout: 30000,
       });
 
+      noteServerDate(result.headers?.date, sentAt, Date.now());
       logApiResponse({
         method,
         url,
@@ -94,6 +102,10 @@ const axiosBaseQuery =
 
       return {data: result.data};
     } catch (error) {
+      if (axios.isAxiosError(error) && error.response?.status === 401) {
+        // Expired or revoked session: sign out instead of failing quietly forever.
+        reportUnauthorized(headers['x-auth'] ?? headers.Authorization);
+      }
       if (axios.isAxiosError(error)) {
         logApiError({
           method,
@@ -133,6 +145,21 @@ function formatPhoneDateTime(value: string): string {
   const hours12 = hours24 % 12 || 12;
   const meridiem = hours24 >= 12 ? 'PM' : 'AM';
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(hours12)}:${pad(date.getMinutes())}:${pad(date.getSeconds())} ${meridiem}`;
+}
+
+/**
+ * UTC clock time with no zone marker, e.g. 2026-10-21T09:40:00.
+ * The server keeps job times as UTC clock times. StartJob converts a time that
+ * carries a zone (`Z`, `+05:00`) into the server's own zone (UTC+3 on live)
+ * before storing it, so those starts showed 3 hours late. A plain UTC clock
+ * time has nothing to convert and is stored as sent.
+ */
+export function formatUtcClock(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return date.toISOString().replace(/\.\d{3}Z$/, '');
 }
 
 /** Local date-time with offset, e.g. 2026-10-21T14:40:00+05:00. */
@@ -218,7 +245,6 @@ export const api = createApi({
         },
       }),
       transformResponse: (response: ApiListResponse<OrderDetail>, _meta, arg) => {
-        console.log('[orderDetail]', arg.invoiceNumber, response);
         return response;
       },
       providesTags: (_result, _error, arg) => [
@@ -231,7 +257,7 @@ export const api = createApi({
         token: string;
         invoiceNumber: string;
         fiscalSpanId: string;
-        status: string;
+        status: DeliveryStatus;
         storeCode: string;
       }
     >({
@@ -309,7 +335,7 @@ export const api = createApi({
         buyerName?: string;
         invoiceDate?: string;
         netAmount?: number;
-        deliveryStatus?: number;
+        deliveryStatus?: DeliveryStatus;
         billType?: number;
       }
     >({
@@ -324,7 +350,7 @@ export const api = createApi({
           InvoiceDate: arg.invoiceDate ?? '',
           BuyerName: arg.buyerName || arg.orderCode,
           NetAmount: arg.netAmount ?? 0,
-          DeliveryStatus: arg.deliveryStatus ?? 0,
+          DeliveryStatus: arg.deliveryStatus ?? DeliveryStatus.Pending,
           BillType: arg.billType ?? 0,
           FiscalSpanID: arg.fiscalSpanId ?? '',
           orderSource: 'restaurant',
@@ -334,11 +360,6 @@ export const api = createApi({
           method: 'GET',
           headers,
         });
-        console.log(
-          '[orderDetail]',
-          arg.orderCode,
-          'data' in detail ? detail.data : detail.error,
-        );
         const mapped = restaurantDetailToOrder(
           'data' in detail ? detail.data : null,
           fallback,
@@ -358,7 +379,7 @@ export const api = createApi({
         token: string;
         orderCode: string;
         fiscalSpanId?: string;
-        status: string | number;
+        status: DeliveryStatus;
         riderJobId?: string | null;
         deliveredOn?: string | null;
         isPaid?: boolean;
@@ -366,17 +387,15 @@ export const api = createApi({
     >({
       query: ({token, orderCode, fiscalSpanId, status, riderJobId, deliveredOn, isPaid}) => {
         const span = Number(fiscalSpanId);
-        const statusCode = Number(status);
         const localDeliveredOn = deliveredOn ? formatPhoneDateTime(deliveredOn) : undefined;
         const payload = {
           orderCode,
           fiscalSpanId: Number.isFinite(span) ? span : 0,
-          status: Number.isFinite(statusCode) ? statusCode : 0,
+          status,
           riderJobId: riderJobId ?? null,
           deliveredOn: localDeliveredOn ?? null,
           isPaid: isPaid ?? null,
         };
-        console.log('[updateResOrderStatus]', payload);
         const query = [
           `fiscalSpanId=${encodeURIComponent(String(payload.fiscalSpanId))}`,
           `status=${encodeURIComponent(String(payload.status))}`,
@@ -427,6 +446,23 @@ export const api = createApi({
         },
       }),
       transformResponse: (response: unknown) => parseRiderDashboard(response),
+      // Counts change whenever an order does, so refresh with the order list.
+      providesTags: ['Orders'],
+    }),
+    getRiderDashboard: builder.query<
+      RiderDashboard | null,
+      {token: string; riderCode: string; recentCount?: number}
+    >({
+      query: ({token, riderCode, recentCount = 5}) => ({
+        url: `${GET_RIDER_DASHBOARD}${encodeURIComponent(riderCode)}&recentCount=${recentCount}`,
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'x-auth': token,
+        },
+      }),
+      transformResponse: (response: unknown) => parseRiderHomeDashboard(response),
+      providesTags: ['Orders'],
     }),
     startRiderJob: builder.mutation<
       unknown,
@@ -436,12 +472,15 @@ export const api = createApi({
         const payload: StartRiderJobPayload = {
           RiderJobId: body.RiderJobId ?? '',
           RiderCode: body.RiderCode ?? '',
-          StartedOn: body.StartedOn ? formatDateTimeOffset(body.StartedOn) : '',
+          StartedOn: body.StartedOn ? formatUtcClock(toServerClock(body.StartedOn)) : '',
           StartLatitude: body.StartLatitude ?? '0',
           StartLongitude: body.StartLongitude ?? '0',
           TerminalGuid: body.TerminalGuid ?? '',
         };
-        console.log('[riderJobs] StartJob payload', JSON.stringify(payload));
+        console.log('[riderJobs] StartJob payload', JSON.stringify(payload), {
+          phoneStartedOn: body.StartedOn ?? '',
+          serverClockSkewMs: serverClockSkewMs(),
+        });
         return {
           url: START_RIDER_JOB,
           method: 'POST' as const,
@@ -451,6 +490,14 @@ export const api = createApi({
             'x-auth': token,
           },
         };
+      },
+      transformResponse: (response: unknown) => {
+        console.log('[riderJobs] StartJob response', JSON.stringify(response));
+        return response;
+      },
+      transformErrorResponse: error => {
+        console.log('[riderJobs] StartJob error', JSON.stringify(error));
+        return error;
       },
       invalidatesTags: ['RiderJobs'],
     }),
@@ -469,9 +516,8 @@ export const api = createApi({
           riderJobId,
           endLatitude,
           endLongitude,
-          completionTime: formatDateTimeOffset(completionTime),
+          completionTime: formatDateTimeOffset(toServerClock(completionTime)),
         };
-        console.log('[riderJobs] CompleteJob', payload);
         const query = [
           `riderJobId=${encodeURIComponent(payload.riderJobId)}`,
           `endLatitude=${encodeURIComponent(payload.endLatitude)}`,
@@ -512,7 +558,6 @@ export const api = createApi({
         };
       },
       transformResponse: (response: unknown, _meta, arg) => {
-        console.log('[riderJobs] Select', arg.riderCode, response);
         return parseRiderJobs(response);
       },
       providesTags: ['RiderJobs'],
@@ -530,9 +575,41 @@ export const api = createApi({
         },
       }),
       transformResponse: (response: unknown, _meta, arg) => {
-        console.log('[riderJobs] SelectAllByRider', arg.riderCode, response);
         return parseRiderJobs(response);
       },
+      providesTags: ['RiderJobs'],
+    }),
+    /** SelectAllByRider one page at a time (`skip` is the 1-based page number). */
+    getRiderJobPages: builder.infiniteQuery<
+      {jobs: ReturnType<typeof parseRiderJobs>; total: number | null},
+      {token: string; riderCode: string; pageSize: number},
+      number
+    >({
+      infiniteQueryOptions: {
+        initialPageParam: 1,
+        getNextPageParam: (lastPage, allPages, lastPageParam, _params, arg) => {
+          if (lastPage.jobs.length < arg.pageSize) {
+            return undefined;
+          }
+          const loaded = allPages.reduce((count, page) => count + page.jobs.length, 0);
+          if (lastPage.total != null && loaded >= lastPage.total) {
+            return undefined;
+          }
+          return lastPageParam + 1;
+        },
+      },
+      query: ({queryArg, pageParam}) => ({
+        url: `${SELECT_ALL_RIDER_JOBS}?riderCode=${encodeURIComponent(queryArg.riderCode)}&skip=${pageParam}&next=${queryArg.pageSize}`,
+        method: 'GET' as const,
+        headers: {
+          Authorization: `Bearer ${queryArg.token}`,
+          'x-auth': queryArg.token,
+        },
+      }),
+      transformResponse: (response: unknown) => ({
+        jobs: parseRiderJobs(response),
+        total: parseRiderJobsTotal(response),
+      }),
       providesTags: ['RiderJobs'],
     }),
     getRiderJobSequence: builder.query<
@@ -605,10 +682,12 @@ export const {
   useUpdateResOrderStatusMutation,
   useUpdateResOrderDistanceMutation,
   useGetResRiderDashboardQuery,
+  useGetRiderDashboardQuery,
   useStartRiderJobMutation,
   useCompleteRiderJobMutation,
   useGetRiderJobsQuery,
   useGetAllRiderJobsQuery,
+  useGetRiderJobPagesInfiniteQuery,
   useGetRiderJobSequenceQuery,
   useLazyGetRiderJobSequenceQuery,
   useSaveRiderTrackingMutation,

@@ -8,7 +8,7 @@ tracking (used for fuel pay), and see their history and earnings.
 - **Stack:** Expo SDK 52 (dev client), React Native 0.76, React 18, TypeScript, Redux Toolkit + RTK Query,
   React Navigation 6, MapLibre, SignalR, `expo-location` + `expo-task-manager`
 - **Languages:** English, Arabic (RTL)
-- **API:** `https://dispatch.riderapi.bizo.squarecod.com` (see `src/constants/api.ts`)
+- **API:** currently the dev server, `https://dev.managerapi.app.bizo.squarecod.com`. Set `RIDER_API_BASE_URL` in `src/constants/api.ts` back to `LIVE_API_URL` before a store release.
 
 ## Requirements
 - Node 20 or 22 LTS, npm

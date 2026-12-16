@@ -80,7 +80,10 @@ export const SegmentFilter: React.FC<SegmentFilterProps> = ({
           style={[styles.segmentItem, active && styles.segmentItemActive]}
           onPress={() => onSelect(option.id)}
           activeOpacity={0.85}>
-          <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
+          <Text
+            style={[styles.segmentText, active && styles.segmentTextActive]}
+            numberOfLines={1}
+            adjustsFontSizeToFit>
             {option.label}
           </Text>
         </TouchableOpacity>

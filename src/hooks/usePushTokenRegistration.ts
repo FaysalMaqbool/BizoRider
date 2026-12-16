@@ -5,7 +5,7 @@ import {
   registerPushToken,
 } from '@/features/api/riderApiExtensions';
 import {
-  getExpoPushToken,
+  getDevicePushToken,
   initPushNotifications,
   addPushTokenListener,
 } from '@/utils/notifications';
@@ -49,7 +49,7 @@ export function usePushTokenRegistration(): void {
         return;
       }
 
-      const pushToken = await getExpoPushToken();
+      const pushToken = await getDevicePushToken();
       await registerIfNeeded(pushToken);
 
       removePushTokenListener = addPushTokenListener(nextToken => {

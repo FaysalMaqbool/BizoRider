@@ -1,3 +1,5 @@
+import type {DeliveryStatus} from '@/utils/deliveryStatus';
+
 export interface UserData {
   Token: string;
   RiderCode: string;
@@ -24,12 +26,16 @@ export interface OrderListItem {
   InvoiceDate: string;
   BuyerName: string;
   NetAmount: number;
-  DeliveryStatus: number;
+  DeliveryStatus: DeliveryStatus;
   BillType: number;
   FiscalSpanID: string;
   /** Invoice list vs restaurant order list. Defaults to invoice. */
   orderSource?: 'invoice' | 'restaurant';
   isPaid?: boolean;
+  /** Filled from the rider job when the order detail API leaves them out. */
+  paymentName?: string;
+  riderName?: string;
+  storeName?: string;
 }
 
 export interface ProductItem {
@@ -42,11 +48,13 @@ export interface ProductItem {
 
 export interface GeneralBillDetails {
   InvoiceDate: string;
+  /** Restaurant orders only. */
+  IsPaid?: boolean;
   PaymentTypeName: string;
   RiderName: string;
   StoreName: string;
   GoDownName: string;
-  DeliveryStatus: number;
+  DeliveryStatus: DeliveryStatus;
   BillType: number;
   Phone: string;
   BuyerName: string;

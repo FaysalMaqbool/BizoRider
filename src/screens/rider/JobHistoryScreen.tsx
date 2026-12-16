@@ -12,16 +12,20 @@ import {useNavigation, useRoute} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {Feather} from '@/components/icons';
 import ScreenHeader from '@/components/ScreenHeader';
+import PendingSyncBanner from '@/components/PendingSyncBanner';
+import JobOrderCard from '@/components/JobOrderCard';
 import {Card, EmptyState, Button} from '@/components/ui';
-import {useGetAllRiderJobsQuery} from '@/features/api/apiSlice';
+import {useGetRiderJobPagesInfiniteQuery} from '@/features/api/apiSlice';
 import {selectJobToStart} from '@/features/job/jobSlice';
-import type {ServerRiderJob} from '@/utils/riderApi';
+import {riderJobOrderToListItem} from '@/utils/riderApi';
+import type {RiderJobOrder, ServerRiderJob} from '@/utils/riderApi';
 import {distanceTrackingEnabled} from '@/features/rider/riderSlice';
 import {useAppDispatch, useAppSelector} from '@/store/hooks';
 import {useTabBarPadding} from '@/hooks/useTabBarInset';
 import type {RiderStackParamList} from '@/types/navigation';
 import i18n from '@/i18n';
 import {brand, fontSize, radii, semantic, typography} from '@/theme';
+import {cashSummary} from '@/utils/cashToCollect';
 import {formatCurrency} from '@/utils/earnings';
 import {formatDistanceKm} from '@/utils/openMaps';
 import {size} from '@/utils/sizeHelper';
@@ -38,6 +42,7 @@ interface HistoryCard {
   mileageAmount: number;
   started: Date | null;
   returned: Date | null;
+  orders: RiderJobOrder[];
 }
 
 function parseJobInstant(value: string): Date | null {
@@ -113,6 +118,12 @@ function inPeriod(when: Date | null, period: Period): boolean {
 }
 
 function statusLabel(status: string): string {
+  if (/complete/i.test(status)) {
+    return i18n.t('jobStatusCompleted');
+  }
+  if (/start/i.test(status)) {
+    return i18n.t('jobStatusStarted');
+  }
   if (/dispatch/i.test(status)) {
     return i18n.t('jobStatusDispatched');
   }
@@ -126,6 +137,12 @@ function statusLabel(status: string): string {
 }
 
 function statusColor(status: string): string {
+  if (/complete/i.test(status)) {
+    return brand.success;
+  }
+  if (/start/i.test(status)) {
+    return brand.navy;
+  }
   if (/dispatch/i.test(status)) {
     return brand.orange;
   }
@@ -161,8 +178,11 @@ function cardFromServer(job: ServerRiderJob): HistoryCard {
     mileageAmount: job.mileageAmount ?? 0,
     started: parseJobInstant(job.startedOn),
     returned: parseJobInstant(job.returnedAt) ?? parseJobInstant(job.completedOn),
+    orders: job.orders,
   };
 }
+
+const JOB_PAGE_SIZE = 20;
 
 const JobHistoryScreen: React.FC = () => {
   const navigation = useNavigation<StackNav>();
@@ -175,11 +195,37 @@ const JobHistoryScreen: React.FC = () => {
   const trackDistance = useAppSelector(s =>
     distanceTrackingEnabled(s.rider.calculateDistance),
   );
-  const {data: serverJobs, isFetching, refetch} = useGetAllRiderJobsQuery(
-    {token: token ?? '', riderCode: riderId, skip: 1, next: 100},
+  const {
+    data: pages,
+    isFetching,
+    refetch,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useGetRiderJobPagesInfiniteQuery(
+    {token: token ?? '', riderCode: riderId, pageSize: JOB_PAGE_SIZE},
     {skip: !token || !riderId},
   );
+  // Pages are merged by job id so an overlapping page never shows a job twice.
+  const serverJobs = useMemo(() => {
+    const byId = new Map<string, ServerRiderJob>();
+    for (const page of pages?.pages ?? []) {
+      for (const job of page.jobs) {
+        if (!byId.has(job.riderJobId)) {
+          byId.set(job.riderJobId, job);
+        }
+      }
+    }
+    return [...byId.values()];
+  }, [pages]);
+
+  const loadMore = () => {
+    if (hasNextPage && !isFetchingNextPage && !isFetching) {
+      void fetchNextPage();
+    }
+  };
   const activeJobId = useAppSelector(s => s.job.active?.serverJobId ?? '');
+  const hasActiveJob = useAppSelector(s => s.job.active != null);
   const [period, setPeriod] = useState<Period>('all');
   const [refreshing, setRefreshing] = useState(false);
 
@@ -189,6 +235,9 @@ const JobHistoryScreen: React.FC = () => {
       .filter(job => inPeriod(job.when, period))
       .sort((a, b) => (b.when?.getTime() ?? 0) - (a.when?.getTime() ?? 0));
   }, [serverJobs, period]);
+
+  const cash = useMemo(() => cashSummary(jobs.flatMap(job => job.orders)), [jobs]);
+  const showCash = cash.toCollect.count > 0 || cash.collected.count > 0;
 
   const periods: {id: Period; label: string}[] = [
     {id: 'today', label: i18n.t('periodToday')},
@@ -214,9 +263,18 @@ const JobHistoryScreen: React.FC = () => {
     open.navigate('JobDetail', {jobId});
   };
 
+  const openOrder = (order: RiderJobOrder) => {
+    const open = isTab ? navigation.getParent<StackNav>() ?? navigation : navigation;
+    open.navigate('OrderDetail', {
+      orderDetail: riderJobOrderToListItem(order),
+      hideStatusChange: true,
+    });
+  };
+
   const beginJob = (jobId: string) => {
     const open = isTab ? navigation.getParent<StackNav>() ?? navigation : navigation;
-    if (activeJobId === jobId) {
+    // One job at a time: starting another would overwrite the running one.
+    if (hasActiveJob) {
       open.navigate('ActiveJob');
       return;
     }
@@ -256,6 +314,16 @@ const JobHistoryScreen: React.FC = () => {
             isTab && {paddingBottom: tabBarPadding},
             jobs.length === 0 && styles.emptyContent,
           ]}
+          scrollEventThrottle={200}
+          onScroll={({nativeEvent}) => {
+            const {layoutMeasurement, contentOffset, contentSize} = nativeEvent;
+            if (
+              layoutMeasurement.height + contentOffset.y >=
+              contentSize.height - size(300)
+            ) {
+              loadMore();
+            }
+          }}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -265,6 +333,7 @@ const JobHistoryScreen: React.FC = () => {
               tintColor={brand.orange}
             />
           }>
+          <PendingSyncBanner style={styles.syncBanner} />
           {jobs.length === 0 ? (
             <EmptyState
               icon="map-pin"
@@ -272,71 +341,144 @@ const JobHistoryScreen: React.FC = () => {
               message={i18n.t('noJobsHint')}
             />
           ) : (
-            jobs.map(job => {
-              const tone = statusColor(job.status);
-              const canStart =
-                activeJobId !== job.id &&
-                !job.started &&
-                !job.returned &&
-                !/return/i.test(job.status);
-              const distance =
-                trackDistance && job.distanceKm > 0
-                  ? formatDistanceKm(job.distanceKm * 1000)
-                  : null;
-              const facts = [
-                job.zone ? `${i18n.t('jobZone')} ${job.zone}` : '',
-                distance ?? '',
-                job.mileageAmount > 0 ? `PKR ${formatCurrency(job.mileageAmount)}` : '',
-              ].filter(Boolean);
-              return (
-                <Card key={job.id} style={styles.card}>
-                  <TouchableOpacity activeOpacity={0.85} onPress={() => openJob(job.id)}>
-                    <View style={styles.cardTop}>
-                      <View style={[styles.icon, {backgroundColor: `${tone}16`}]}>
-                        <Feather name="map-pin" size={size(16)} color={tone} />
-                      </View>
-                      <View style={styles.copy}>
-                        <Text style={styles.title}>{job.id}</Text>
-                        {job.when ? (
-                          <Text style={styles.meta}>{formatWhen(job.when)}</Text>
+            <>
+              {showCash ? (
+                <Card style={styles.cashCard}>
+                  <View style={styles.cashCell}>
+                    <View style={styles.cashLabelRow}>
+                      <Feather name="dollar-sign" size={size(14)} color={brand.orange} />
+                      <Text style={styles.cashLabel}>{i18n.t('cashToCollect')}</Text>
+                    </View>
+                    <Text style={[styles.cashAmount, {color: brand.orange}]}>
+                      PKR {formatCurrency(cash.toCollect.amount)}
+                    </Text>
+                    <Text style={styles.cashMeta}>
+                      {i18n.t('ordersInSequence', {
+                        count: cash.toCollect.count,
+                      })}
+                    </Text>
+                  </View>
+                  <View style={styles.cashDivider} />
+                  <View style={styles.cashCell}>
+                    <View style={styles.cashLabelRow}>
+                      <Feather
+                        name="wallet-outline"
+                        size={size(14)}
+                        color={brand.success}
+                      />
+                      <Text style={styles.cashLabel}>{i18n.t('cashCollected')}</Text>
+                    </View>
+                    <Text style={[styles.cashAmount, {color: brand.success}]}>
+                      PKR {formatCurrency(cash.collected.amount)}
+                    </Text>
+                    <Text style={styles.cashMeta}>{i18n.t('cashHandOver')}</Text>
+                  </View>
+                </Card>
+              ) : null}
+              {jobs.map(job => {
+                const tone = statusColor(job.status);
+                const jobCash = cashSummary(job.orders);
+                const canStart =
+                  !hasActiveJob &&
+                  !job.started &&
+                  !job.returned &&
+                  !/return/i.test(job.status);
+                const distance =
+                  trackDistance && job.distanceKm > 0
+                    ? formatDistanceKm(job.distanceKm * 1000)
+                    : null;
+                const facts = [
+                  job.zone ? `${i18n.t('jobZone')} ${job.zone}` : '',
+                  distance ?? '',
+                  job.mileageAmount > 0 ? `PKR ${formatCurrency(job.mileageAmount)}` : '',
+                ].filter(Boolean);
+                return (
+                  <Card key={job.id} style={styles.card}>
+                    <TouchableOpacity
+                      activeOpacity={0.85}
+                      onPress={() => openJob(job.id)}>
+                      <View style={styles.cardTop}>
+                        <View style={[styles.icon, {backgroundColor: `${tone}16`}]}>
+                          <Feather name="map-pin" size={size(16)} color={tone} />
+                        </View>
+                        <View style={styles.copy}>
+                          <Text style={styles.title}>{job.id}</Text>
+                          {job.when ? (
+                            <Text style={styles.meta}>{formatWhen(job.when)}</Text>
+                          ) : null}
+                        </View>
+                        {job.status ? (
+                          <View style={[styles.badge, {backgroundColor: `${tone}18`}]}>
+                            <Text style={[styles.badgeText, {color: tone}]}>
+                              {statusLabel(job.status)}
+                            </Text>
+                          </View>
                         ) : null}
                       </View>
-                      {job.status ? (
-                        <View style={[styles.badge, {backgroundColor: `${tone}18`}]}>
-                          <Text style={[styles.badgeText, {color: tone}]}>
-                            {statusLabel(job.status)}
-                          </Text>
+                      {facts.length > 0 ? (
+                        <Text style={styles.facts}>{facts.join('  ·  ')}</Text>
+                      ) : null}
+                      {job.started || job.returned ? (
+                        <View style={styles.times}>
+                          {job.started ? (
+                            <Text style={styles.time}>
+                              {i18n.t('jobStartedAt')} {formatWhen(job.started)}
+                            </Text>
+                          ) : null}
+                          {job.returned ? (
+                            <Text style={styles.time}>
+                              {i18n.t('jobReturned')} {formatWhen(job.returned)}
+                            </Text>
+                          ) : null}
                         </View>
                       ) : null}
-                    </View>
-                    {facts.length > 0 ? (
-                      <Text style={styles.facts}>{facts.join('  ·  ')}</Text>
-                    ) : null}
-                    {job.started || job.returned ? (
-                      <View style={styles.times}>
-                        {job.started ? (
-                          <Text style={styles.time}>
-                            {i18n.t('jobStartedAt')} {formatWhen(job.started)}
-                          </Text>
-                        ) : null}
-                        {job.returned ? (
-                          <Text style={styles.time}>
-                            {i18n.t('jobReturned')} {formatWhen(job.returned)}
-                          </Text>
-                        ) : null}
+                    </TouchableOpacity>
+                    {jobCash.toCollect.count > 0 ? (
+                      <View style={styles.collectPill}>
+                        <Feather
+                          name="dollar-sign"
+                          size={size(13)}
+                          color={brand.orange}
+                        />
+                        <Text style={styles.collectText}>
+                          {i18n.t('collectAmount', {
+                            amount: formatCurrency(jobCash.toCollect.amount),
+                          })}
+                        </Text>
                       </View>
                     ) : null}
-                  </TouchableOpacity>
-                  {canStart ? (
-                    <Button
-                      label={i18n.t('startJob')}
-                      onPress={() => beginJob(job.id)}
-                      style={styles.startBtn}
-                    />
-                  ) : null}
-                </Card>
-              );
-            })
+                    {job.orders.length > 0 ? (
+                      <View style={styles.orders}>
+                        {job.orders.map(order => (
+                          <JobOrderCard
+                            key={`${job.id}-${order.orderCode}`}
+                            order={order}
+                            onPress={openOrder}
+                          />
+                        ))}
+                      </View>
+                    ) : null}
+                    {canStart ? (
+                      <Button
+                        label={i18n.t('startJob')}
+                        onPress={() => beginJob(job.id)}
+                        style={styles.startBtn}
+                      />
+                    ) : null}
+                  </Card>
+                );
+              })}
+              {isFetchingNextPage ? (
+                <ActivityIndicator color={brand.orange} style={styles.pageLoader} />
+              ) : hasNextPage ? (
+                <Button
+                  label={i18n.t('loadMore')}
+                  variant="ghost"
+                  onPress={loadMore}
+                  style={styles.loadMore}
+                />
+              ) : null}
+            </>
           )}
         </ScrollView>
       )}
@@ -347,6 +489,8 @@ const JobHistoryScreen: React.FC = () => {
 const styles = StyleSheet.create({
   root: {flex: 1, backgroundColor: semantic.background},
   loader: {marginTop: size(48)},
+  pageLoader: {marginVertical: size(16)},
+  loadMore: {marginTop: size(4)},
   periodRow: {
     flexDirection: 'row',
     paddingHorizontal: size(20),
@@ -409,6 +553,47 @@ const styles = StyleSheet.create({
     gap: size(2),
   },
   startBtn: {marginTop: size(12)},
+  syncBanner: {marginBottom: size(12)},
+  cashCard: {flexDirection: 'row', marginBottom: size(12)},
+  cashCell: {flex: 1},
+  cashDivider: {
+    width: 1,
+    backgroundColor: brand.border,
+    marginHorizontal: size(12),
+  },
+  cashLabelRow: {flexDirection: 'row', alignItems: 'center', gap: size(6)},
+  cashLabel: {
+    fontSize: fontSize.xs,
+    fontFamily: typography.semibold,
+    color: brand.textMuted,
+  },
+  cashAmount: {
+    marginTop: size(6),
+    fontSize: fontSize.lg,
+    fontFamily: typography.bold,
+  },
+  cashMeta: {
+    marginTop: size(2),
+    fontSize: fontSize.xs,
+    color: brand.textMuted,
+  },
+  collectPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: size(6),
+    marginTop: size(12),
+    paddingHorizontal: size(10),
+    paddingVertical: size(6),
+    borderRadius: radii.pill,
+    backgroundColor: `${brand.orange}14`,
+  },
+  collectText: {
+    fontSize: fontSize.sm,
+    fontFamily: typography.bold,
+    color: brand.orange,
+  },
+  orders: {marginTop: size(12), gap: size(8)},
   time: {
     fontSize: fontSize.xs,
     color: brand.textMuted,

@@ -2,7 +2,6 @@ import {createSlice, PayloadAction} from '@reduxjs/toolkit';
 import {logout} from '@/features/auth/authSlice';
 import {
   applyGpsSample,
-  applySanityCap,
   downsamplePoints,
   type GpsSample,
   type TripPoint,
@@ -31,6 +30,9 @@ export interface ActiveTrip {
   rawMeters: number;
   billedMeters: number;
   sampleCount: number;
+  spikeStreak?: number;
+  spikeCandidate?: TripPoint;
+  mockedCount?: number;
   destination?: {latitude: number; longitude: number} | null;
 }
 
@@ -87,6 +89,9 @@ const tripSlice = createSlice({
           rawMeters: state.active.rawMeters,
           billedMeters: state.active.billedMeters,
           sampleCount: state.active.sampleCount,
+          spikeStreak: state.active.spikeStreak,
+          spikeCandidate: state.active.spikeCandidate,
+          mockedCount: state.active.mockedCount,
         },
         action.payload,
       );
@@ -95,6 +100,9 @@ const tripSlice = createSlice({
       state.active.billedMeters = result.acc.billedMeters;
       state.active.sampleCount = result.acc.sampleCount;
       state.active.lastAccepted = result.acc.lastAccepted;
+      state.active.spikeStreak = result.acc.spikeStreak;
+      state.active.spikeCandidate = result.acc.spikeCandidate;
+      state.active.mockedCount = result.acc.mockedCount;
 
       if (result.accepted && result.acc.lastAccepted) {
         state.active.points = downsamplePoints(
@@ -117,12 +125,9 @@ const tripSlice = createSlice({
         return;
       }
 
-      const origin = state.active.points[0];
-      const billedMeters = applySanityCap(
-        state.active.billedMeters,
-        origin,
-        state.active.destination,
-      );
+      // No straight-line cap: real road routes (U-turns, one-ways) are often
+      // more than 1.5x the crow-fly distance, and capping underpaid riders.
+      const billedMeters = state.active.billedMeters;
 
       const completed: CompletedTrip = {
         invoiceNumber: state.active.invoiceNumber,

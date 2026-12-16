@@ -1,4 +1,5 @@
 import type {OrderListItem, RiderVehicleRate, UserData} from '@/types/api';
+import {toDeliveryStatus} from '@/utils/deliveryStatus';
 
 type LooseRecord = Record<string, unknown>;
 
@@ -71,8 +72,8 @@ export const normalizeOrderListItem = (raw: unknown): OrderListItem | null => {
     InvoiceDate: String(data.InvoiceDate ?? data.invoiceDate ?? data.Date ?? ''),
     BuyerName: buyerName,
     NetAmount: Number(data.NetAmount ?? data.netAmount ?? data.Amount ?? 0),
-    DeliveryStatus: Number(
-      data.DeliveryStatus ?? data.deliveryStatus ?? data.Status ?? 0,
+    DeliveryStatus: toDeliveryStatus(
+      data.DeliveryStatus ?? data.deliveryStatus ?? data.Status,
     ),
     BillType: Number(data.BillType ?? data.billType ?? 0),
     FiscalSpanID: String(

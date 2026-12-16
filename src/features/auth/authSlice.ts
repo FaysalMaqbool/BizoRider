@@ -1,5 +1,6 @@
 import {createSlice, PayloadAction} from '@reduxjs/toolkit';
 import {REHYDRATE} from 'redux-persist';
+import type {AppLanguage} from '@/i18n';
 import type {UserData} from '@/types/api';
 import {normalizeUserData} from '@/utils/apiResponse';
 
@@ -8,6 +9,8 @@ export interface AuthState {
   user: UserData | null;
   domainUrl: string;
   cultureCode: string;
+  /** App language picked in Settings; null follows the phone. */
+  language: AppLanguage | null;
   profileImage: string;
   isAdmin: boolean;
   hasSeenIntro: boolean;
@@ -18,6 +21,7 @@ const initialState: AuthState = {
   user: null,
   domainUrl: '',
   cultureCode: 'en-US',
+  language: null,
   profileImage: '',
   isAdmin: false,
   hasSeenIntro: false,
@@ -47,13 +51,22 @@ const authSlice = createSlice({
     setCultureCode: (state, action: PayloadAction<string>) => {
       state.cultureCode = action.payload;
     },
+    setLanguage: (state, action: PayloadAction<AppLanguage>) => {
+      state.language = action.payload;
+    },
     setProfileImage: (state, action: PayloadAction<string>) => {
       state.profileImage = action.payload;
     },
     setHasSeenIntro: (state, action: PayloadAction<boolean>) => {
       state.hasSeenIntro = action.payload;
     },
-    logout: () => initialState,
+    // Keep the rider's language on the login screen after logging out, and
+    // never replay the intro: it belongs to the phone, not to the session.
+    logout: state => ({
+      ...initialState,
+      language: state.language,
+      hasSeenIntro: state.hasSeenIntro,
+    }),
   },
   extraReducers: builder => {
     builder.addCase(REHYDRATE, (state, action) => {
@@ -74,7 +87,9 @@ const authSlice = createSlice({
       }
 
       state.domainUrl = payload.domainUrl ?? state.domainUrl;
-      state.cultureCode = payload.cultureCode ?? state.cultureCode;
+      // Arabic was removed; the API is always asked for English data.
+      state.cultureCode = 'en-US';
+      state.language = payload.language === 'ur' || payload.language === 'en' ? payload.language : null;
       state.profileImage = payload.profileImage ?? state.profileImage;
       state.hasSeenIntro = payload.hasSeenIntro ?? state.hasSeenIntro;
     });
@@ -85,6 +100,7 @@ export const {
   setCredentials,
   setDomainUrl,
   setCultureCode,
+  setLanguage,
   setProfileImage,
   setHasSeenIntro,
   logout,

@@ -5,6 +5,7 @@ import {completeCurrentStop} from '@/features/job/jobSlice';
 import {discardActiveTrip} from '@/features/trip/tripSlice';
 import {stopTripLocationUpdates} from '@/features/trip/tripTracking';
 import {useGetResOrdersQuery} from '@/features/api/apiSlice';
+import {isOpenStatus} from '@/utils/deliveryStatus';
 
 /**
  * Clears a persisted Active Delivery when the server already shows that
@@ -29,8 +30,8 @@ export function useSyncStaleActiveDelivery() {
   useEffect(() => {
     if (job && currentInvoice && data?.orders?.length) {
       const current = data.orders.find(order => order.InvoiceNumber === currentInvoice);
-      if (current && current.DeliveryStatus !== 0) {
-        dispatch(completeCurrentStop());
+      if (current && !isOpenStatus(current.DeliveryStatus)) {
+        dispatch(completeCurrentStop({invoiceNumber: currentInvoice}));
       }
     }
   }, [job, currentInvoice, data?.orders, dispatch]);
@@ -42,7 +43,7 @@ export function useSyncStaleActiveDelivery() {
 
     const invoice = activeDelivery.order.InvoiceNumber;
     const match = data.orders.find(o => o.InvoiceNumber === invoice);
-    if (!match || match.DeliveryStatus === 0) {
+    if (!match || isOpenStatus(match.DeliveryStatus)) {
       return;
     }
 

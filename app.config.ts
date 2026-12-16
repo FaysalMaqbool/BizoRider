@@ -1,9 +1,43 @@
+import {existsSync} from 'fs';
+import {join} from 'path';
 import {ExpoConfig, ConfigContext} from 'expo/config';
 import {
   ConfigPlugin,
   withAppBuildGradle,
   withGradleProperties,
+  withPodfile,
 } from 'expo/config-plugins';
+
+// Firebase config for push notifications (FCM). Download it from the Firebase
+// console (Android app com.squarecod.bizorider) and place it in the project root.
+// Without it the app still builds, but cannot receive pushes while closed.
+const GOOGLE_SERVICES_FILE = './google-services.json';
+const hasGoogleServices = existsSync(join(__dirname, GOOGLE_SERVICES_FILE));
+
+const FMT_CXX17_MARKER = '# bizo: fmt-cxx17';
+const FMT_CXX17_RUBY = `
+    ${FMT_CXX17_MARKER}
+    # fmt 11.0.2 (bundled with React Native 0.81) fails to compile in C++20 with the
+    # Clang in Xcode 26.4+ ("call to consteval function ... is not a constant expression").
+    # Building just the fmt pod as C++17 avoids the consteval code path.
+    installer.pods_project.targets.each do |target|
+      next unless target.name == 'fmt'
+      target.build_configurations.each do |build_config|
+        build_config.build_settings['CLANG_CXX_LANGUAGE_STANDARD'] = 'c++17'
+      end
+    end`;
+
+const withFmtCxx17: ConfigPlugin = cfg =>
+  withPodfile(cfg, mod => {
+    if (!mod.modResults.contents.includes(FMT_CXX17_MARKER)) {
+      mod.modResults.contents = mod.modResults.contents.replace(
+        // Must run after react_native_post_install, which sets C++20 on every pod.
+        /(react_native_post_install\([\s\S]*?\n\s*\))/,
+        `$1\n${FMT_CXX17_RUBY}`,
+      );
+    }
+    return mod;
+  });
 
 const DEVICE_ABIS = 'armeabi-v7a,arm64-v8a';
 
@@ -38,12 +72,35 @@ const withDeviceAbisOnly: ConfigPlugin = cfg => {
   });
 };
 
+const NO_SCANNER_MARKER = '// bizo: release-without-dev-launcher-scanner';
+const NO_SCANNER_GRADLE = `
+
+${NO_SCANNER_MARKER}
+// expo-dev-launcher (expo-dev-client) depends on ML Kit barcode scanning for its
+// debug-only QR scanner. Release builds never use it, but its native libs and
+// model files add ~4.5 MB, so drop them from release dependency graphs.
+configurations.configureEach { conf ->
+    if (conf.name.toLowerCase().contains('release')) {
+        conf.exclude group: 'com.google.mlkit'
+        conf.exclude group: 'com.google.android.gms', module: 'play-services-code-scanner'
+    }
+}
+`;
+
+const withReleaseWithoutDevScanner: ConfigPlugin = cfg =>
+  withAppBuildGradle(cfg, mod => {
+    if (!mod.modResults.contents.includes(NO_SCANNER_MARKER)) {
+      mod.modResults.contents += NO_SCANNER_GRADLE;
+    }
+    return mod;
+  });
+
 export default ({config}: ConfigContext): ExpoConfig =>
-  withDeviceAbisOnly({
+  withReleaseWithoutDevScanner(withFmtCxx17(withDeviceAbisOnly({
   ...config,
   name: 'Bizo',
   slug: 'bizo-rider',
-  version: '1.0.1',
+  version: '1.0.4',
   orientation: 'portrait',
   scheme: 'bizorider',
   userInterfaceStyle: 'light',
@@ -57,7 +114,7 @@ export default ({config}: ConfigContext): ExpoConfig =>
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.squarecod.bizorider',
-    buildNumber: '2',
+    buildNumber: '5',
     infoPlist: {
       NSLocationWhenInUseUsageDescription:
         'Bizo uses your location to measure delivery distance for fuel.',
@@ -70,7 +127,8 @@ export default ({config}: ConfigContext): ExpoConfig =>
   },
   android: {
     package: 'com.squarecod.bizorider',
-    versionCode: 2,
+    ...(hasGoogleServices ? {googleServicesFile: GOOGLE_SERVICES_FILE} : {}),
+    versionCode: 5,
     adaptiveIcon: {
       foregroundImage: './assets/bizo-app-icon-foreground.png',
       backgroundColor: '#1B253E',
@@ -100,6 +158,8 @@ export default ({config}: ConfigContext): ExpoConfig =>
         icon: './assets/bizo-logo-icon.png',
         color: '#E8651A',
         sounds: [],
+        // Pushes without a channel_id use the high-importance "jobs" channel.
+        defaultChannel: 'jobs',
       },
     ],
     [
@@ -109,26 +169,25 @@ export default ({config}: ConfigContext): ExpoConfig =>
           'Bizo needs photo access for profile and proof of delivery.',
         cameraPermission:
           'Bizo needs camera access for profile and proof of delivery.',
+        // Photos only; don't request RECORD_AUDIO / microphone access.
+        microphonePermission: false,
       },
     ],
     [
       'expo-build-properties',
       {
         android: {
-          kotlinVersion: '1.9.25',
-          compileSdkVersion: 35,
-          targetSdkVersion: 35,
-          buildToolsVersion: '35.0.0',
-          ndkVersion: '27.1.12297006',
+          // SDK / NDK / Kotlin versions come from Expo SDK 54 defaults.
+          // Compressed native libs keep the APK smaller (RN 0.81 libs are 16 KB aligned).
           useLegacyPackaging: true,
-          enableProguardInReleaseBuilds: true,
+          enableMinifyInReleaseBuilds: true,
           enableShrinkResourcesInReleaseBuilds: true,
           extraProguardRules: [
             '-keep class org.maplibre.** { *; }',
             '-keep class com.facebook.hermes.unicode.** { *; }',
             '-keep class com.facebook.jni.** { *; }',
-            // Expo loads modules / background task consumers by class name
-            '-keep class expo.modules.** { *; }',
+            // Expo loads modules / background task consumers by class name (dev tools excluded)
+            '-keep class !expo.modules.devlauncher.**,!expo.modules.devmenu.**,expo.modules.** { *; }',
           ].join('\n'),
         },
       },
@@ -155,4 +214,4 @@ export default ({config}: ConfigContext): ExpoConfig =>
         '00000000-0000-4000-8000-000000000001',
     },
   },
-});
+})));

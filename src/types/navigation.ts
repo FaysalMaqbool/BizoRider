@@ -20,7 +20,16 @@ export type RiderStackParamList = {
   ActiveJob: undefined;
   JobHistory: undefined;
   JobDetail: {jobId: string};
-  OrderDetail: {orderDetail: OrderListItem};
+  /** hideStatusChange: opened from job history, where the order's status is read-only. */
+  /**
+   * reviewJobId: opened from Start Job to check an order before the job starts;
+   * the screen offers "Mark as verified" instead of status or job actions.
+   */
+  OrderDetail: {
+    orderDetail: OrderListItem;
+    hideStatusChange?: boolean;
+    reviewJobId?: string;
+  };
   Notifications: undefined;
   Settings: undefined;
 };

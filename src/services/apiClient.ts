@@ -31,11 +31,28 @@ apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   return config;
 });
 
+/**
+ * The server answered 401 to a request sent with `sentToken`. Sign the rider
+ * out, unless that token is no longer the current one (a late reply from a
+ * previous session must not log out a rider who has just signed in again).
+ */
+export const reportUnauthorized = (sentToken: string | null | undefined) => {
+  const current = getState?.().auth.token;
+  const sent = (sentToken ?? '').replace(/^Bearer\s+/i, '').trim();
+  if (current && sent && sent === current) {
+    onUnauthorized?.();
+  }
+};
+
 apiClient.interceptors.response.use(
   response => response,
   (error: AxiosError) => {
     if (error.response?.status === 401) {
-      onUnauthorized?.();
+      const headers = error.config?.headers;
+      reportUnauthorized(
+        (headers?.['x-auth'] as string | undefined) ??
+          (headers?.Authorization as string | undefined),
+      );
     }
     return Promise.reject(error);
   },

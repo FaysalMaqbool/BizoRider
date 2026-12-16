@@ -1,4 +1,6 @@
 import type {OrderListItem} from '@/types/api';
+import {riderJobOrderToListItem, type RiderJobOrder} from '@/utils/riderApi';
+import {DeliveryStatus, isCompletedStatus} from '@/utils/deliveryStatus';
 
 export type EarningsPeriod = 'today' | 'week' | 'month';
 
@@ -23,6 +25,28 @@ export function parseOrderDate(dateStr: string): Date | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
+/**
+ * Delivered orders from the rider's jobs (SelectAllByRider `DeliveredOrders`),
+ * once each, dated by when they were delivered (order time when unknown).
+ */
+export function deliveredJobOrders(jobs: {orders: RiderJobOrder[]}[]): OrderListItem[] {
+  const seen = new Set<string>();
+  const result: OrderListItem[] = [];
+  for (const job of jobs) {
+    for (const order of job.orders) {
+      if (!isCompletedStatus(order.status) || seen.has(order.orderCode)) {
+        continue;
+      }
+      seen.add(order.orderCode);
+      result.push({
+        ...riderJobOrderToListItem(order),
+        InvoiceDate: order.deliveredOn || order.orderedAt,
+      });
+    }
+  }
+  return result;
+}
+
 export function filterOrdersByPeriod(
   orders: OrderListItem[],
   period: EarningsPeriod,
@@ -30,7 +54,7 @@ export function filterOrdersByPeriod(
 ): OrderListItem[] {
   const start = getPeriodStart(period, now);
   return orders.filter(o => {
-    if (o.DeliveryStatus !== 1) return false;
+    if (o.DeliveryStatus !== DeliveryStatus.Completed) return false;
     const date = parseOrderDate(o.InvoiceDate);
     return date != null && date >= start;
   });
@@ -79,7 +103,7 @@ export function getDailyTotals(
 
     const dayOrders = orders.filter(o => {
       const d = parseOrderDate(o.InvoiceDate);
-      return d != null && d >= day && d < next && o.DeliveryStatus === 1;
+      return d != null && d >= day && d < next && o.DeliveryStatus === DeliveryStatus.Completed;
     });
 
     result.push({

@@ -1,4 +1,4 @@
-import React, {useCallback, useMemo, useState} from 'react';
+import React, {useCallback, useState} from 'react';
 import {
   View,
   Text,
@@ -17,23 +17,20 @@ import type {OrderDetail} from '@/types/api';
 import {
   useLazyGetOrderDetailQuery,
   useLazyGetResOrderDetailQuery,
-  useUpdateOrderStatusMutation,
-  useUpdateResOrderStatusMutation,
 } from '@/features/api/apiSlice';
+import {updateOrderCode} from '@/features/outbox/outboxSlice';
 import {useAppDispatch, useAppSelector} from '@/store/hooks';
-import {clearDelivery} from '@/features/delivery/deliverySlice';
-import {discardActiveTrip} from '@/features/trip/tripSlice';
-import {stopTripLocationUpdates} from '@/features/trip/tripTracking';
+import {setOrderVerified} from '@/features/job/jobSlice';
 import ScreenHeader from '@/components/ScreenHeader';
-import CustomAlert from '@/components/CustomAlert';
+import PendingSyncBanner from '@/components/PendingSyncBanner';
 import InvoiceLineItem from '@/components/InvoiceLineItem';
 import DeliveryMapPreview from '@/components/DeliveryMapPreview';
-import {Card, BottomSheet, FloatingActionBar, Badge} from '@/components/ui';
+import {Card, FloatingActionBar, Badge} from '@/components/ui';
 import {openDeliveryAddress} from '@/utils/openMaps';
-import {paymentRequiresCollection} from '@/utils/riderApi';
 import i18n from '@/i18n';
 import {brand, typography, fontSize, radii, semantic} from '@/theme';
 import {size} from '@/utils/sizeHelper';
+import {DeliveryStatus, isOpenStatus} from '@/utils/deliveryStatus';
 
 type Props = NativeStackScreenProps<RiderStackParamList, 'OrderDetail'>;
 
@@ -43,31 +40,38 @@ const InvoiceDetailScreen: React.FC<Props> = ({navigation, route}) => {
   const riderCode = useAppSelector(state => state.auth.user?.RiderCode ?? '');
   const cultureCode = useAppSelector(state => state.auth.cultureCode);
   const activeJob = useAppSelector(state => state.job.active);
-  const assignedJobId = useAppSelector(state => state.job.assignedJobId);
   const activeDelivery = useAppSelector(state => state.delivery.active);
   const [fetchDetail, {isFetching}] = useLazyGetOrderDetailQuery();
   const [fetchResDetail, {isFetching: resFetching}] = useLazyGetResOrderDetailQuery();
-  const [updateStatus] = useUpdateOrderStatusMutation();
-  const [updateResStatus] = useUpdateResOrderStatusMutation();
 
-  const [order, setOrder] = useState<OrderDetail | null>(null);
-  const [statusSheet, setStatusSheet] = useState(false);
-  const [collectOpen, setCollectOpen] = useState(false);
   const orderParams = route.params.orderDetail;
+  const signedInRider = useAppSelector(state => state.auth.user?.TrueName ?? '');
+  const [order, setOrder] = useState<OrderDetail | null>(null);
   const isThisDelivery =
     activeDelivery?.order.InvoiceNumber === orderParams.InvoiceNumber;
-  const isPending = orderParams.DeliveryStatus === 0;
-
-  const statusOptions = useMemo(
-    () => [
-      {id: '0', label: i18n.t('pending'), icon: 'clock' as const},
-      {id: '1', label: i18n.t('completed'), icon: 'check-circle' as const},
-    ],
-    [],
+  // Order detail never changes delivery status; riders complete orders from the
+  // active job / delivery screens. Job history opens it with no job actions;
+  // Start Job opens it to check the order before the job begins.
+  const reviewJobId = route.params.reviewJobId ?? null;
+  const readOnly = !!route.params.hideStatusChange || !!reviewJobId;
+  const isVerified = useAppSelector(
+    state =>
+      !!reviewJobId &&
+      state.job.verifiedOrders?.jobId === reviewJobId &&
+      state.job.verifiedOrders.codes.includes(orderParams.InvoiceNumber),
   );
-
-  const selectedStatus =
-    order?.GeneralbillDetails?.DeliveryStatus === 1 ? '1' : '0';
+  const completionQueued = useAppSelector(state =>
+    state.outbox.items.some(
+      item =>
+        (item.kind === 'resStatus' || item.kind === 'invoiceStatus') &&
+        updateOrderCode(item) === orderParams.InvoiceNumber &&
+        item.status === DeliveryStatus.Completed,
+    ),
+  );
+  const isPending =
+    isOpenStatus(orderParams.DeliveryStatus) &&
+    isOpenStatus(order?.GeneralbillDetails?.DeliveryStatus) &&
+    !completionQueued;
 
   const loadDetail = useCallback(async () => {
     if (!token) return;
@@ -115,60 +119,17 @@ const InvoiceDetailScreen: React.FC<Props> = ({navigation, route}) => {
     }, [loadDetail]),
   );
 
-  const handleStatusUpdate = async (status: string) => {
-    if (
-      status === '1' &&
-      paymentRequiresCollection(
-        order?.GeneralbillDetails?.PaymentTypeName,
-        orderParams.isPaid,
-      )
-    ) {
-      setStatusSheet(false);
-      setCollectOpen(true);
-      return;
-    }
-    await applyStatus(status);
-  };
-
-  const applyStatus = async (status: string, paidNow = false) => {
-    if (!token) return;
-    if (orderParams.orderSource !== 'restaurant' && !order) return;
-    if (orderParams.orderSource === 'restaurant') {
-      const completing = status === '1';
-      const billPaid =
-        completing &&
-        (paidNow ||
-          !paymentRequiresCollection(
-            order?.GeneralbillDetails?.PaymentTypeName,
-            orderParams.isPaid,
-          ));
-      await updateResStatus({
-        token,
-        orderCode: orderParams.InvoiceNumber,
-        fiscalSpanId: orderParams.FiscalSpanID,
-        status,
-        riderJobId: activeJob?.serverJobId || assignedJobId,
-        deliveredOn: completing ? new Date().toISOString() : undefined,
-        isPaid: completing ? billPaid : undefined,
-      });
-    } else if (order) {
-      await updateStatus({
-        token,
-        invoiceNumber: orderParams.InvoiceNumber,
-        fiscalSpanId: orderParams.FiscalSpanID,
-        status,
-        storeCode: order.GeneralbillDetails.StoreCode,
-      });
-    }
-    if (status === '1') {
-      dispatch(clearDelivery());
-      void stopTripLocationUpdates();
-      dispatch(discardActiveTrip());
-    }
-    loadDetail();
-  };
-
   const billingAddress = order?.GeneralbillDetails?.BillingAddress ?? '';
+  // The restaurant order API leaves payment method, rider and store empty;
+  // fall back to the job row, then to what the app knows for certain.
+  const isPaid = orderParams.isPaid ?? order?.GeneralbillDetails?.IsPaid;
+  const paymentName =
+    order?.GeneralbillDetails?.PaymentTypeName ||
+    orderParams.paymentName ||
+    (isPaid == null ? '' : i18n.t(isPaid ? 'paid' : 'unpaid'));
+  const riderName =
+    order?.GeneralbillDetails?.RiderName || orderParams.riderName || signedInRider;
+  const storeName = order?.GeneralbillDetails?.StoreName || orderParams.storeName || '';
   const phone = order?.GeneralbillDetails?.Phone ?? '';
   const buyerName =
     order?.GeneralbillDetails?.BuyerName ?? orderParams.BuyerName;
@@ -189,6 +150,10 @@ const InvoiceDetailScreen: React.FC<Props> = ({navigation, route}) => {
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}>
+        <PendingSyncBanner
+          orderCode={orderParams.InvoiceNumber}
+          style={styles.syncBanner}
+        />
         <Card style={styles.card}>
           <View style={styles.customerRow}>
             <View style={styles.customerText}>
@@ -238,15 +203,15 @@ const InvoiceDetailScreen: React.FC<Props> = ({navigation, route}) => {
         <Section title={i18n.t('general')}>
           <Row
             label={i18n.t('paymentmethod')}
-            value={order?.GeneralbillDetails?.PaymentTypeName ?? '—'}
+            value={paymentName || '—'}
           />
           <Row
             label={i18n.t('assignrider')}
-            value={order?.GeneralbillDetails?.RiderName ?? '—'}
+            value={riderName || '—'}
           />
           <Row
             label={i18n.t('storename')}
-            value={order?.GeneralbillDetails?.StoreName ?? '—'}
+            value={storeName || '—'}
             last
           />
         </Section>
@@ -286,13 +251,6 @@ const InvoiceDetailScreen: React.FC<Props> = ({navigation, route}) => {
           />
         </Section>
 
-        {isPending ? (
-          <TouchableOpacity
-            style={styles.statusBtn}
-            onPress={() => setStatusSheet(true)}>
-            <Text style={styles.statusBtnText}>{i18n.t('changeStatus')}</Text>
-          </TouchableOpacity>
-        ) : null}
       </ScrollView>
 
       {isFetching || resFetching ? (
@@ -301,7 +259,27 @@ const InvoiceDetailScreen: React.FC<Props> = ({navigation, route}) => {
         </View>
       ) : null}
 
-      {isPending ? (
+      {reviewJobId ? (
+        <FloatingActionBar
+          primaryLabel={isVerified ? i18n.t('unmarkVerified') : i18n.t('markVerified')}
+          onPrimary={() => {
+            dispatch(
+              setOrderVerified({
+                jobId: reviewJobId,
+                orderCode: orderParams.InvoiceNumber,
+                verified: !isVerified,
+              }),
+            );
+            if (!isVerified) {
+              navigation.goBack();
+            }
+          }}
+          secondaryLabel={billingAddress ? i18n.t('navigate') : undefined}
+          onSecondary={() => billingAddress && openDeliveryAddress(billingAddress)}
+        />
+      ) : null}
+
+      {isPending && !readOnly ? (
         <FloatingActionBar
           primaryLabel={
             activeJob
@@ -328,33 +306,6 @@ const InvoiceDetailScreen: React.FC<Props> = ({navigation, route}) => {
         />
       ) : null}
 
-      <BottomSheet
-        visible={statusSheet}
-        title={i18n.t('deliverystatus')}
-        options={statusOptions}
-        selectedId={selectedStatus}
-        onSelect={handleStatusUpdate}
-        onClose={() => setStatusSheet(false)}
-      />
-      <CustomAlert
-        displayAlert={collectOpen}
-        alertTitleText={i18n.t('collectMoneyTitle')}
-        alertMessageText={i18n.t('collectMoneyBody', {
-          amount: Number(order?.aggregate?.NetAmount ?? orderParams.NetAmount).toLocaleString(
-            undefined,
-            {minimumFractionDigits: 2, maximumFractionDigits: 2},
-          ),
-          order: orderParams.InvoiceNumber,
-        })}
-        displayNegativeButton
-        negativeButtonText={i18n.t('notNow')}
-        positiveButtonText={i18n.t('collected')}
-        onPressNegativeButton={() => setCollectOpen(false)}
-        onPressPositiveButton={() => {
-          setCollectOpen(false);
-          void applyStatus('1', true);
-        }}
-      />
     </View>
   );
 };
@@ -392,6 +343,7 @@ const Row = ({
 );
 
 const styles = StyleSheet.create({
+  syncBanner: {marginBottom: size(12)},
   root: {flex: 1, backgroundColor: semantic.background},
   scroll: {flex: 1},
   scrollContent: {padding: size(16), paddingBottom: size(108)},
@@ -494,15 +446,6 @@ const styles = StyleSheet.create({
     textAlign: 'right',
   },
   highlight: {color: brand.orange, fontFamily: typography.bold},
-  statusBtn: {
-    alignItems: 'center',
-    paddingVertical: size(10),
-  },
-  statusBtnText: {
-    color: brand.orange,
-    fontFamily: typography.semibold,
-    fontSize: fontSize.sm,
-  },
   loading: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(255,255,255,0.7)',

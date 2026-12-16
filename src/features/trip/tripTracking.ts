@@ -23,6 +23,7 @@ function ingestLocation(loc: LocationObject) {
     longitude: loc.coords.longitude,
     accuracy: loc.coords.accuracy,
     speed: loc.coords.speed,
+    mocked: loc.mocked ?? null,
     timestamp: loc.timestamp || Date.now(),
   };
   if (state.job?.active) {

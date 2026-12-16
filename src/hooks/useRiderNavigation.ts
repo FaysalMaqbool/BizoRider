@@ -4,6 +4,7 @@ import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RiderStackParamList} from '@/types/navigation';
 import type {OrderListItem} from '@/types/api';
 import {useAppSelector} from '@/store/hooks';
+import {isOpenStatus} from '@/utils/deliveryStatus';
 
 export function useRiderStackNavigation() {
   const navigation = useNavigation<NativeStackNavigationProp<RiderStackParamList>>();
@@ -19,12 +20,12 @@ export function useRiderStackNavigation() {
 
   const openOrder = useCallback(
     (item: OrderListItem) => {
-      if (item.DeliveryStatus === 0 && activeJob) {
+      if (isOpenStatus(item.DeliveryStatus) && activeJob) {
         stackNavigation.navigate('ActiveJob');
         return;
       }
       if (
-        item.DeliveryStatus === 0 &&
+        isOpenStatus(item.DeliveryStatus) &&
         activeDelivery?.order.InvoiceNumber === item.InvoiceNumber
       ) {
         stackNavigation.navigate('ActiveDelivery', {orderDetail: item});

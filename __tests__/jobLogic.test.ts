@@ -19,7 +19,7 @@ const orders: OrderListItem[] = [
     InvoiceDate: '2026-10-05',
     BuyerName: 'First',
     NetAmount: 10,
-    DeliveryStatus: 0,
+    DeliveryStatus: 1,
     BillType: 1,
     FiscalSpanID: 'F1',
   },
@@ -28,7 +28,7 @@ const orders: OrderListItem[] = [
     InvoiceDate: '2026-10-05',
     BuyerName: 'Second',
     NetAmount: 20,
-    DeliveryStatus: 0,
+    DeliveryStatus: 1,
     BillType: 1,
     FiscalSpanID: 'F2',
   },
@@ -85,7 +85,8 @@ describe('job sequence', () => {
         latitude: shop.latitude + 0.0002,
         longitude: shop.longitude,
         accuracy: 8,
-        timestamp: 20_000,
+        // 2.2 km back to the shop in 5 minutes: a real ride, not a GPS spike.
+        timestamp: 301_000,
       }),
     );
     const point = state.getState().job.active!.lastAccepted!;
@@ -116,11 +117,30 @@ describe('appendRoutePoint', () => {
       points = appendRoutePoint(
         points,
         {latitude: 24 + i * 0.0001, longitude: 46, timestamp: i * 1000},
+        Infinity,
         20,
       );
     }
     expect(points.length).toBeLessThanOrEqual(20);
     expect(points[0].timestamp).toBe(0);
     expect(points[points.length - 1].timestamp).toBe(799 * 1000);
+  });
+
+  it('never thins points that are not uploaded yet', () => {
+    let points: TripPoint[] = [];
+    const syncedThrough = 99 * 1000;
+    for (let i = 0; i < 800; i++) {
+      points = appendRoutePoint(
+        points,
+        {latitude: 24 + i * 0.0001, longitude: 46, timestamp: i * 1000},
+        syncedThrough,
+        20,
+      );
+    }
+    const unsynced = points.filter(point => point.timestamp > syncedThrough);
+    expect(unsynced).toHaveLength(700);
+    expect(points[0].timestamp).toBe(0);
+    // Last uploaded point stays as the anchor for DistanceFromPrevious.
+    expect(points.some(point => point.timestamp === syncedThrough)).toBe(true);
   });
 });

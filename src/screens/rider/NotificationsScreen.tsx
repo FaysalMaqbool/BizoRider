@@ -24,6 +24,7 @@ import {useRiderOrders} from '@/hooks/useRiderOrders';
 import i18n from '@/i18n';
 import {brand, typography, fontSize, semantic, radii} from '@/theme';
 import {size} from '@/utils/sizeHelper';
+import {isOpenStatus} from '@/utils/deliveryStatus';
 
 type Nav = NativeStackNavigationProp<RiderStackParamList>;
 
@@ -73,7 +74,7 @@ const NotificationsScreen: React.FC = () => {
       dispatch(markRead(item.id));
       const order = orders.find(o => o.InvoiceNumber === item.orderId);
       if (order) {
-        if (order.DeliveryStatus === 0) {
+        if (isOpenStatus(order.DeliveryStatus)) {
           navigation.navigate('ActiveDelivery', {orderDetail: order});
         } else {
           navigation.navigate('OrderDetail', {orderDetail: order});

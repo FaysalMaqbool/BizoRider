@@ -8,11 +8,14 @@ import {
 } from 'react-native';
 import {TouchableOpacity} from 'react-native-gesture-handler';
 import type {OrderListItem} from '@/types/api';
+import PendingSyncBanner from '@/components/PendingSyncBanner';
 import PageHeader from '@/components/PageHeader';
 import HeroCard from '@/components/HeroCard';
 import OrderCard from '@/components/OrderCard';
 import {StatTile, Card} from '@/components/ui';
 import {useElapsed} from '@/hooks/useElapsed';
+import {useRiderDashboard} from '@/hooks/useRiderDashboard';
+import {useClearFinishedAssignment} from '@/hooks/useClearFinishedAssignment';
 import {useRiderOrders} from '@/hooks/useRiderOrders';
 import {useRiderLocation} from '@/hooks/useRiderLocation';
 import {useRiderStackNavigation} from '@/hooks/useRiderNavigation';
@@ -20,7 +23,7 @@ import {useTabBarPadding} from '@/hooks/useTabBarInset';
 import {useAppDispatch, useAppSelector} from '@/store/hooks';
 import {dismissAssignmentNotice} from '@/features/job/jobSlice';
 import {setOnline, distanceTrackingEnabled} from '@/features/rider/riderSlice';
-import {computeEarningsSummary, formatCurrency} from '@/utils/earnings';
+import {formatCurrency} from '@/utils/earnings';
 import {formatElapsed} from '@/utils/formatDuration';
 import {formatDistanceKm} from '@/utils/openMaps';
 import i18n from '@/i18n';
@@ -47,20 +50,41 @@ const HomeScreen: React.FC = () => {
     s => s.notifications.items.filter(n => !n.read).length,
   );
 
-  const {orders, pendingCount, completedCount, isFetching, refetch, user} =
-    useRiderOrders();
+  const {
+    orders,
+    pendingCount: listPending,
+    completedCount: listCompleted,
+    isFetching,
+    refetch,
+    user,
+  } = useRiderOrders();
+  const {
+    dashboard,
+    isFetching: dashboardFetching,
+    refetch: refetchDashboard,
+  } = useRiderDashboard();
+
+  useClearFinishedAssignment();
 
   useRiderLocation({
     watch: isOnline && trackDistance,
     enabled: isOnline && trackDistance,
   });
 
-  const todayEarnings = useMemo(() => {
-    const completed = orders.filter(o => o.DeliveryStatus === 1);
-    return computeEarningsSummary(completed).estimatedEarnings;
-  }, [orders]);
+  // Server figures first; the order list stands in while they are unavailable.
+  // Earnings have no stand-in: a dash is better than an invented amount.
+  const pendingCount = dashboard?.pending ?? listPending;
+  const completedCount = dashboard?.completed ?? listCompleted;
+  const todayEarning = dashboard?.todayEarning ?? null;
+  const recentOrders = useMemo(
+    () => dashboard?.recent ?? orders.slice(0, 5),
+    [dashboard, orders],
+  );
 
-  const recentOrders = useMemo(() => orders.slice(0, 3), [orders]);
+  const refreshAll = useCallback(() => {
+    refetch();
+    refetchDashboard();
+  }, [refetch, refetchDashboard]);
 
   const handleOrderPress = useCallback(
     (item: OrderListItem) => {
@@ -104,11 +128,12 @@ const HomeScreen: React.FC = () => {
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
-            refreshing={isFetching}
-            onRefresh={refetch}
+            refreshing={isFetching || dashboardFetching}
+            onRefresh={refreshAll}
             tintColor={brand.orange}
           />
         }>
+        <PendingSyncBanner style={styles.syncBanner} />
         {activeJob ? (
           <HeroCard
             title={
@@ -146,8 +171,8 @@ const HomeScreen: React.FC = () => {
         ) : assignedJobId ? (
           <HeroCard
             title={i18n.t('youHaveNewJob')}
-            subtitle={i18n.t('jobAssignedMessage')}
-            ctaLabel={i18n.t('startJob')}
+            subtitle={i18n.t('newJobReviewMessage')}
+            ctaLabel={i18n.t('reviewOrders')}
             icon="navigation"
             onPress={() => {
               dispatch(dismissAssignmentNotice());
@@ -201,7 +226,7 @@ const HomeScreen: React.FC = () => {
           />
           <StatTile
             label={i18n.t('todayEarnings')}
-            value={formatCurrency(todayEarnings)}
+            value={todayEarning == null ? '—' : formatCurrency(todayEarning)}
             icon="dollar-sign"
             accent={brand.orange}
           />
@@ -230,6 +255,7 @@ const HomeScreen: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
+  syncBanner: {marginBottom: size(12)},
   root: {flex: 1, backgroundColor: semantic.background},
   content: {paddingBottom: size(8)},
   heroCard: {marginBottom: size(12)},

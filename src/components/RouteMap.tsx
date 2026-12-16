@@ -18,7 +18,12 @@ const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 function isPlotted(
   point?: {latitude: number; longitude: number} | null,
 ): point is {latitude: number; longitude: number} {
-  return !!point && (point.latitude !== 0 || point.longitude !== 0);
+  return (
+    !!point &&
+    Math.abs(point.latitude) <= 90 &&
+    Math.abs(point.longitude) <= 180 &&
+    (point.latitude !== 0 || point.longitude !== 0)
+  );
 }
 
 const DEFAULT_CENTER: [number, number] = [46.6753, 24.7136];

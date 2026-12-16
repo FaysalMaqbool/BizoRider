@@ -1,5 +1,6 @@
 import {api} from '@/features/api/apiSlice';
-import {markTrackingSynced, setServerJobId} from '@/features/job/jobSlice';
+import {isRetriable} from '@/features/outbox/outboxSync';
+import {markTrackingSynced} from '@/features/job/jobSlice';
 import type {RiderTrackingPayload} from '@/types/api';
 import {haversineDistanceKm} from '@/utils/openMaps';
 import type {TripPoint} from '@/utils/tripDistance';
@@ -44,6 +45,8 @@ function trackingBody(
     Latitude: String(point.latitude),
     Longitude: String(point.longitude),
     RecordedOn: new Date(point.timestamp).toISOString(),
+    Speed: point.speed ?? null,
+    Accuracy: point.accuracy ?? null,
     DistanceFromPrevious: distanceKm,
     IsInserting: true,
   };
@@ -58,20 +61,23 @@ export async function ensureServerJob(): Promise<string | null> {
   if (!active || !token || !riderId) {
     return null;
   }
-  if (active.serverJobId) {
-    return active.serverJobId;
-  }
-  if (job.assignedJobId) {
-    store.dispatch(setServerJobId(job.assignedJobId));
-    return job.assignedJobId;
-  }
-  return null;
+  // Only the id the job was started with. `assignedJobId` may already be a
+  // newer assignment, so it is never borrowed for the running job.
+  return active.serverJobId || null;
 }
 
-export async function flushTrackingPoints(): Promise<void> {
+/**
+ * Upload route points the server has not seen yet. Resolves true when nothing
+ * is left to send, false when some points are still waiting (offline, server
+ * error, or no login token).
+ */
+export async function flushTrackingPoints(): Promise<boolean> {
   const riderJobId = await ensureServerJob();
+  const before = getStore().getState();
   if (!riderJobId) {
-    return;
+    // A job without a server id has nowhere to upload to; only a missing
+    // login means the points are still waiting.
+    return !before.job.active || Boolean(before.auth.token);
   }
 
   const store = getStore();
@@ -79,20 +85,23 @@ export async function flushTrackingPoints(): Promise<void> {
   const active = job.active;
   const token = auth.token;
   const riderId = auth.user?.RiderCode ?? '';
-  if (!active || !token || active.serverJobId !== riderJobId) {
-    return;
+  if (!active || active.serverJobId !== riderJobId) {
+    return true;
   }
-
   const syncedThrough = active.lastSyncedAt ?? 0;
   const pending = active.points.filter(point => point.timestamp > syncedThrough);
   if (pending.length === 0) {
-    return;
+    return true;
+  }
+  if (!token) {
+    return false;
   }
 
   let previous = [...active.points]
     .reverse()
     .find(point => point.timestamp <= syncedThrough);
   let lastOk = syncedThrough;
+  let allSent = true;
 
   for (const point of pending) {
     try {
@@ -106,14 +115,21 @@ export async function flushTrackingPoints(): Promise<void> {
       );
       lastOk = point.timestamp;
       previous = point;
-    } catch {
-      break;
+    } catch (error) {
+      if (isRetriable(error)) {
+        allSent = false;
+        break;
+      }
+      // The server refused this point outright; retrying it would block the
+      // rest of the route (and job completion) forever, so move past it.
+      lastOk = point.timestamp;
     }
   }
 
   if (lastOk > syncedThrough) {
     store.dispatch(markTrackingSynced(lastOk));
   }
+  return allSent;
 }
 
 export async function completeServerJob(input: {
@@ -121,19 +137,25 @@ export async function completeServerJob(input: {
   fuelAmount: number | null;
   ratePerKm: number | null;
 }): Promise<void> {
-  await flushTrackingPoints();
+  if (!(await flushTrackingPoints())) {
+    // Completing now would close the job on the server without its full route.
+    throw new Error('Route points are still waiting to upload');
+  }
   const store = getStore();
   const {job, auth} = store.getState();
   const active = job.active;
   const token = auth.token;
   const riderId = auth.user?.RiderCode ?? '';
-  const riderJobId = active?.serverJobId || job.assignedJobId || (await ensureServerJob());
-  if (!riderJobId || !token || !riderId || !active) {
-    console.log('[riderJobs] CompleteJob skipped', {
-      riderJobId: riderJobId ?? null,
-      hasToken: Boolean(token),
-      riderId,
-    });
+  if (!active) {
+    return;
+  }
+  if (!token || !riderId) {
+    // Signed out: keep the job so it completes on the server after sign-in.
+    throw new Error('Not signed in');
+  }
+  const riderJobId = active.serverJobId;
+  if (!riderJobId) {
+    // Never registered on the server, so there is nothing to complete there.
     return;
   }
 
@@ -152,10 +174,6 @@ export async function completeServerJob(input: {
       ),
     );
   } catch (error) {
-    console.log(
-      '[riderJobs] CompleteJob failed',
-      error instanceof Error ? error.message : error,
-    );
     throw error;
   }
 }

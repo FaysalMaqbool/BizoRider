@@ -3,6 +3,7 @@ import {useFocusEffect} from '@react-navigation/native';
 import {useGetResOrdersQuery, useGetResRiderDashboardQuery} from '@/features/api/apiSlice';
 import {useAppSelector} from '@/store/hooks';
 import type {OrderListItem} from '@/types/api';
+import {DeliveryStatus} from '@/utils/deliveryStatus';
 
 const EMPTY_ORDERS: OrderListItem[] = [];
 
@@ -34,7 +35,13 @@ export function useRiderOrders() {
 
   const dashboard = useGetResRiderDashboardQuery(
     {token: token ?? '', riderCode},
-    {skip: !token || !riderCode},
+    {
+      skip: !token || !riderCode,
+      refetchOnMountOrArgChange: true,
+      refetchOnFocus: true,
+      refetchOnReconnect: true,
+      pollingInterval: isOnline ? ORDER_POLL_INTERVAL_MS : 0,
+    },
   );
 
   const refetch = useCallback(() => {
@@ -53,12 +60,12 @@ export function useRiderOrders() {
   const orders = restaurant.data?.orders ?? EMPTY_ORDERS;
 
   const countedPending = useMemo(
-    () => orders.filter(o => o.DeliveryStatus === 0).length,
+    () => orders.filter(o => o.DeliveryStatus === DeliveryStatus.Pending).length,
     [orders],
   );
 
   const countedCompleted = useMemo(
-    () => orders.filter(o => o.DeliveryStatus === 1).length,
+    () => orders.filter(o => o.DeliveryStatus === DeliveryStatus.Completed).length,
     [orders],
   );
 

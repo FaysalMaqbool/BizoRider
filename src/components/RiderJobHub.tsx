@@ -18,14 +18,8 @@ import {parseAssignedJob} from '@/utils/riderApi';
 
 const HUB_URL = `${API_BASE_URL}/hubs/rider`;
 
-function signalrLog(message: string, extra?: unknown): void {
-  const safe = message.replace(/access_token=[^&\s]+/g, 'access_token=***');
-  if (extra === undefined) {
-    console.log(`[signalr] ${safe}`);
-    return;
-  }
-  console.log(`[signalr] ${safe}`, extra);
-}
+/** Connection logging is off; kept as a hook point for debugging. */
+function signalrLog(_message: string, _extra?: unknown): void {}
 
 function jwtFrom(token: string): string {
   return token.replace(/^Bearer\s+/i, '').trim();
@@ -190,12 +184,15 @@ const RiderJobHub: React.FC = () => {
     <CustomAlert
       displayAlert={notice != null}
       alertTitleText={i18n.t('jobAssignedTitle')}
-      alertMessageText={i18n.t('youHaveNewJob')}
-      positiveButtonText={i18n.t('startJob')}
+      alertMessageText={i18n.t('newJobReviewMessage')}
+      positiveButtonText={i18n.t('reviewOrders')}
       onPressPositiveButton={() => {
         dispatch(dismissAssignmentNotice());
         openStartJob();
       }}
+      displayNegativeButton
+      negativeButtonText={i18n.t('later')}
+      onPressNegativeButton={() => dispatch(dismissAssignmentNotice())}
     />
   );
 };
